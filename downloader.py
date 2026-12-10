@@ -128,11 +128,11 @@ class AdaptiveDownloadConcurrency:
 class Downloader:
     """Download and extract CNPJ data files with parallel support."""
 
-    def __init__(self, config: Config):
+    def __init__(self, config: Config, share_token: str | None = None):
         self.config = config
         self.temp_path = Path(config.temp_dir)
         self.temp_path.mkdir(exist_ok=True)
-        self.auth = (config.share_token, "")
+        self.auth = (share_token if share_token is not None else config.share_token, "")
         self._owned_paths: set[Path] = set()
         # One limiter per run: every download path, including PROCESS_WORKERS
         # threads calling download_file, shares DOWNLOAD_WORKERS and its backoff.
@@ -175,8 +175,8 @@ class Downloader:
         """Get the latest data directory from Receita Federal."""
         return self.get_available_directories()[-1]
 
-    def get_directory_files(self, directory: str) -> list[str]:
-        """Get list of ZIP files in a directory."""
+    def get_directory_files(self, directory: str = "") -> list[str]:
+        """Get list of ZIP files in a directory (or the share root when empty)."""
         root = self._propfind(directory)
 
         files: list[str] = []
@@ -255,7 +255,9 @@ class Downloader:
         filename: str,
     ) -> list[Path]:
         """Download a single ZIP file and extract CSV files."""
-        url = f"{self.config.base_url}/{directory}/{filename}"
+        base = self.config.base_url.rstrip("/")
+        dir_segment = directory.strip("/")
+        url = f"{base}/{dir_segment}/{filename}" if dir_segment else f"{base}/{filename}"
         zip_path = self.temp_path / f"{self._directory_slug(directory)}.{filename}"
         self._owned_paths.add(zip_path)
 
@@ -299,7 +301,8 @@ class Downloader:
 
             if not extracted_files:
                 zip_path.unlink(missing_ok=True)
-                raise ValueError(f"No recognized source files in {directory}/{filename}")
+                source_label = f"{dir_segment}/{filename}" if dir_segment else filename
+                raise ValueError(f"No recognized source files in {source_label}")
 
         finally:
             # Cleanup ZIP file unless keeping files

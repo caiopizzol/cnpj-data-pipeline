@@ -38,6 +38,7 @@ class Config:
     post_file_command: str = ""
     base_url: str = "https://arquivos.receitafederal.gov.br/public.php/webdav"
     share_token: str = "YggdBLfdninEJX9"
+    ecf_share_token: str = "MPPfFit7g7zdA8C"
 
     def __post_init__(self) -> None:
         if self.output_format not in ("postgres", "parquet"):
@@ -77,4 +78,5 @@ class Config:
             post_file_command=os.getenv("POST_FILE_COMMAND", ""),
             base_url=os.getenv("BASE_URL", "https://arquivos.receitafederal.gov.br/public.php/webdav"),
             share_token=os.getenv("SHARE_TOKEN", "YggdBLfdninEJX9"),
+            ecf_share_token=os.getenv("ECF_SHARE_TOKEN", "MPPfFit7g7zdA8C"),
         )

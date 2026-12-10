@@ -51,15 +51,24 @@ class Database:
             self.conn = None
 
     def ensure_schema(self):
-        """Apply initial.sql if the processed_files sentinel table is absent.
+        """Apply initial.sql if processed_files or regimes_tributarios is absent.
 
         Lets the published Docker image target a fresh managed Postgres
-        (Railway, RDS, etc.) without a separate init step.
+        (Railway, RDS, etc.) and upgrades existing cadastral databases without
+        touching existing tables.
         """
         conn = self.connect()
         try:
             with conn.cursor() as cur:
-                cur.execute("SELECT to_regclass('processed_files')")
+                cur.execute(
+                    """
+                    SELECT CASE
+                        WHEN to_regclass('processed_files') IS NOT NULL
+                         AND to_regclass('regimes_tributarios') IS NOT NULL
+                        THEN to_regclass('processed_files')
+                    END
+                    """
+                )
                 row = cur.fetchone()
                 if row is None:
                     raise RuntimeError("Schema query returned no row")

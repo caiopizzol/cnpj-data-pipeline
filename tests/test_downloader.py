@@ -1802,3 +1802,82 @@ def test_concurrent_single_file_downloads_share_the_download_limit(config: Confi
         list(pool.map(partial(downloader.download_file, "2024-03"), ["A.zip", "B.zip", "C.zip"]))
 
     assert peak == 1
+
+
+class TestEcfRootDownload:
+    """Test root-level WebDAV listing and download for ECF archives."""
+
+    def test_custom_share_token_overrides_auth(self, config: Config) -> None:
+        ecf_downloader = Downloader(config, share_token=config.ecf_share_token)
+        assert ecf_downloader.auth == (config.ecf_share_token, "")
+
+    def test_get_directory_files_from_root_lists_only_zips(self, config: Config) -> None:
+        ecf_downloader = Downloader(config, share_token=config.ecf_share_token)
+        xml = _webdav_xml(
+            [
+                "/public.php/webdav/",
+                "/public.php/webdav/entidades-imunes-e-isentas.zip",
+                "/public.php/webdav/entidades-lucro-arbitrado.zip",
+                "/public.php/webdav/entidades-lucro-presumido.zip",
+                "/public.php/webdav/entidades-lucro-real.zip",
+                "/public.php/webdav/entidades-regime-tributario-dicionarios/",
+                "/public.php/webdav/imunes-e-isentas-portaria-319/",
+                "/public.php/webdav/renuncia-irpj-csll-ecf.csv",
+            ]
+        )
+        with patch("requests.request") as mock_req:
+            mock_req.return_value = MagicMock(content=xml, status_code=207)
+            mock_req.return_value.raise_for_status = MagicMock()
+
+            result = ecf_downloader.get_directory_files("")
+
+        assert result == [
+            "entidades-imunes-e-isentas.zip",
+            "entidades-lucro-arbitrado.zip",
+            "entidades-lucro-presumido.zip",
+            "entidades-lucro-real.zip",
+        ]
+        assert mock_req.call_args.args == ("PROPFIND", f"{config.base_url}/")
+        assert mock_req.call_args.kwargs["auth"] == (config.ecf_share_token, "")
+
+    def test_download_from_root_avoids_double_slash_and_extracts_multi_csv_zip(
+        self, config: Config, tmp_path: Path
+    ) -> None:
+        ecf_downloader = DownloadProbe(config, share_token=config.ecf_share_token)
+        requested_urls: list[str] = []
+
+        def fake_download_once(url: str, filename: str, zip_path: Path, part_path: Path) -> None:
+            requested_urls.append(url)
+            assert part_path.name == "entidades-lucro-presumido.zip.root.part"
+            with zipfile.ZipFile(zip_path, "w") as z:
+                z.writestr(
+                    "Lucro Presumido 2019.csv",
+                    "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n"
+                    "2019,00.000.049/0001-44,0,LUCRO PRESUMIDO,1\n",
+                )
+                z.writestr(
+                    "Lucro Presumido 2020.csv",
+                    "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n"
+                    "2020,00.000.049/0001-44,0,LUCRO PRESUMIDO,1\n",
+                )
+                z.writestr("README.txt", "ignored")
+
+        with patch.object(ecf_downloader, "_download_zip_once", side_effect=fake_download_once):
+            extracted = ecf_downloader.download_file("", "entidades-lucro-presumido.zip")
+
+        assert requested_urls == [f"{config.base_url}/entidades-lucro-presumido.zip"]
+        assert [p.name for p in extracted] == ["Lucro Presumido 2019.csv", "Lucro Presumido 2020.csv"]
+        assert all(p.exists() for p in extracted)
+
+    def test_root_archive_without_recognized_files_raises_clean_label(self, config: Config) -> None:
+        ecf_downloader = DownloadProbe(config, share_token=config.ecf_share_token)
+
+        def fake_download_once(url: str, filename: str, zip_path: Path, part_path: Path) -> None:
+            with zipfile.ZipFile(zip_path, "w") as z:
+                z.writestr("README.txt", "nothing here")
+
+        with (
+            patch.object(ecf_downloader, "_download_zip_once", side_effect=fake_download_once),
+            pytest.raises(ValueError, match=r"^No recognized source files in empty\.zip$"),
+        ):
+            ecf_downloader.download_file("", "empty.zip")

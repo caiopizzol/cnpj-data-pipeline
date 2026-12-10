@@ -417,3 +417,21 @@ def test_schema_query_without_row_fails(connected_db: DatabaseProbe) -> None:
     with pytest.raises(RuntimeError, match="Schema query returned no row"):
         connected_db.ensure_schema()
     conn.rollback.assert_called_once()
+
+
+def test_ensure_schema_checks_both_processed_files_and_regimes_tributarios(connected_db: DatabaseProbe) -> None:
+    """Existing cadastral databases missing regimes_tributarios must re-apply initial.sql."""
+    mock_cur = MagicMock()
+    mock_cur.fetchone.return_value = (None,)
+    conn = cast(MagicMock, connected_db.conn)
+    conn.cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
+    conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
+
+    connected_db.ensure_schema()
+
+    check_sql = mock_cur.execute.call_args_list[0][0][0]
+    assert "to_regclass('processed_files')" in check_sql
+    assert "to_regclass('regimes_tributarios')" in check_sql
+    ddl = mock_cur.execute.call_args_list[1][0][0]
+    assert "CREATE TABLE IF NOT EXISTS regimes_tributarios" in ddl
+    conn.commit.assert_called_once()

@@ -7,6 +7,8 @@ Usage:
     python main.py --list             # List available months
     python main.py --month 2024-11    # Process specific month
     python main.py --month 2024-11 --force   # Force PostgreSQL re-processing
+    python main.py --ecf              # Process ECF tax regime files
+    python main.py --ecf --list       # List available ECF files
     docker compose up                 # Run once with Docker
 """
 
@@ -37,11 +39,19 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+ECF_DIRECTORY = "regimes-tributarios"
+ECF_FILE_TYPE = "REGIMETRIBUTARIOCSV"
+
 
 def parse_args() -> argparse.Namespace:
     """Parse command line arguments."""
     parser = argparse.ArgumentParser(description="CNPJ Data Pipeline - Download and process Brazilian company data")
-    parser.add_argument("--list", "-l", action="store_true", help="List available months without processing")
+    parser.add_argument(
+        "--list",
+        "-l",
+        action="store_true",
+        help="List available months or ECF files without processing",
+    )
     parser.add_argument("--month", "-m", type=str, help="Specific month to process (format: YYYY-MM, e.g., 2024-11)")
     parser.add_argument(
         "--force",
@@ -49,19 +59,30 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Force PostgreSQL re-processing even if already processed",
     )
+    parser.add_argument(
+        "--ecf",
+        action="store_true",
+        help="Process ECF tax regime files instead of monthly cadastral files",
+    )
     return parser.parse_args()
 
 
 def pg_worker(
-    zip_filename: str, directory: str, downloader: Downloader, cfg: Config, pre_truncated: set[str] | None = None
+    zip_filename: str,
+    directory: str,
+    downloader: Downloader,
+    cfg: Config,
+    pre_truncated: set[str] | None = None,
+    tracking_directory: str | None = None,
 ) -> None:
     """Worker: download, process, and load one file to PostgreSQL."""
     from database import Database
 
+    state_directory = directory if tracking_directory is None else tracking_directory
     db = Database(cfg.database_url, pre_truncated=pre_truncated, retry_attempts=cfg.retry_attempts)
     try:
         paths = downloader.download_file(directory, zip_filename)
-        load_postgres_archive(paths, zip_filename, directory, db, cfg)
+        load_postgres_archive(paths, zip_filename, state_directory, db, cfg)
     except Exception as e:
         logger.error(f"Error processing {zip_filename}: {e}")
         raise
@@ -231,13 +252,19 @@ def run_parquet(
 
 
 def run_postgres(
-    pending_files: list[str], directory: str, downloader: Downloader, db: "Database", config: Config
+    pending_files: list[str],
+    directory: str,
+    downloader: Downloader,
+    db: "Database",
+    config: Config,
+    tracking_directory: str | None = None,
 ) -> None:
+    state_directory = directory if tracking_directory is None else tracking_directory
     resumed_tables: set[str] = set()
     if config.loading_strategy == "replace":
         resumed_tables = {
             FILE_MAPPINGS[ft]
-            for filename in db.get_processed_files(directory)
+            for filename in db.get_processed_files(state_directory)
             if (ft := get_zip_file_type(filename)) and ft in FILE_MAPPINGS
         }
         db.preserve_tables(resumed_tables)
@@ -262,7 +289,8 @@ def run_postgres(
             logger.info(f"Processing {len(group_files)} files with {workers} workers...")
             with ThreadPoolExecutor(max_workers=workers) as executor:
                 futures = {
-                    executor.submit(pg_worker, f, directory, downloader, config, pre_truncated): f for f in group_files
+                    executor.submit(pg_worker, f, directory, downloader, config, pre_truncated, state_directory): f
+                    for f in group_files
                 }
                 wait_for_workers(futures, "One or more workers failed, aborting to prevent data corruption")
         else:
@@ -279,7 +307,7 @@ def run_postgres(
                         load_postgres_archive(
                             paths,
                             zip_filename,
-                            directory,
+                            state_directory,
                             db,
                             config,
                             lambda rows: pbar.set_postfix_str(f"{zip_filename[:20]} {rows:,} rows"),
@@ -332,17 +360,32 @@ def main(cfg: Config | None = None) -> None:
     )
     args = parse_args()
     config = cfg if cfg is not None else Config.from_env()
+    is_ecf = args.ecf is True
+
+    if is_ecf and args.month:
+        logger.error("--month cannot be used with --ecf (ECF files are not organized by month)")
+        sys.exit(1)
 
     # Handle --list mode
     if args.list:
-        available = Downloader(config).get_available_directories()
-        print("Available months:")
-        for month in available:
-            print(f"  {month}")
+        if is_ecf:
+            available_ecf = sorted(
+                name
+                for name in Downloader(config, share_token=config.ecf_share_token).get_directory_files("")
+                if get_zip_file_type(name) == ECF_FILE_TYPE
+            )
+            print("Available ECF files:")
+            for filename in available_ecf:
+                print(f"  {filename}")
+        else:
+            available = Downloader(config).get_available_directories()
+            print("Available months:")
+            for month in available:
+                print(f"  {month}")
         return
 
     with run_lock(config.temp_dir):
-        downloader = Downloader(config)
+        downloader = Downloader(config, share_token=config.ecf_share_token) if is_ecf else Downloader(config)
         is_parquet = config.output_format == "parquet"
 
         if not is_parquet and not config.database_url:
@@ -359,35 +402,46 @@ def main(cfg: Config | None = None) -> None:
             db.ensure_schema()
 
         try:
-            if args.month:
-                available = downloader.get_available_directories()
-                if args.month not in available:
-                    logger.error(f"Month {args.month} not available. Use --list to see options.")
-                    sys.exit(1)
-                directory = args.month
+            if is_ecf:
+                remote_directory = ""
+                tracking_directory = ECF_DIRECTORY
             else:
-                directory = downloader.get_latest_directory()
+                if args.month:
+                    available = downloader.get_available_directories()
+                    if args.month not in available:
+                        logger.error(f"Month {args.month} not available. Use --list to see options.")
+                        sys.exit(1)
+                    remote_directory = args.month
+                else:
+                    remote_directory = downloader.get_latest_directory()
+                tracking_directory = remote_directory
 
             if is_parquet:
                 from parquet_writer import ParquetWriter
 
                 parquet = ParquetWriter(
-                    config.parquet_output_dir, source_month=directory, typed=config.parquet_typed_output
+                    config.parquet_output_dir, source_month=tracking_directory, typed=config.parquet_typed_output
                 )
                 logger.info(f"Parquet mode: output to {config.parquet_output_dir}")
 
             # Handle --force mode (database only)
             if args.force and db:
-                logger.info(f"Force mode: clearing processed files for {directory}")
-                db.clear_processed_files(directory)
+                logger.info(f"Force mode: clearing processed files for {tracking_directory}")
+                db.clear_processed_files(tracking_directory)
 
-            all_files = downloader.get_directory_files(directory)
-            unsupported = [name for name in all_files if get_zip_file_type(name) is None]
+            all_files = downloader.get_directory_files(remote_directory)
+            if is_ecf:
+                unsupported = [name for name in all_files if get_zip_file_type(name) != ECF_FILE_TYPE]
+                all_files = [name for name in all_files if get_zip_file_type(name) == ECF_FILE_TYPE]
+            else:
+                unsupported = [name for name in all_files if get_zip_file_type(name) is None]
             if unsupported:
                 logger.warning("Skipping unsupported source files: %s", ", ".join(unsupported))
+            if is_ecf and not all_files:
+                raise ValueError("No ECF files found")
 
             if db:
-                processed = db.get_processed_files(directory)
+                processed = db.get_processed_files(tracking_directory)
                 pending_files = [f for f in all_files if f not in processed]
             else:
                 pending_files = list(all_files)
@@ -396,20 +450,27 @@ def main(cfg: Config | None = None) -> None:
                 logger.info("All files already processed!")
                 return
 
-            logger.info(f"Processing {len(pending_files)} files from {directory}")
+            logger.info(f"Processing {len(pending_files)} files from {tracking_directory}")
 
             pending_files.sort(key=get_file_priority)
 
             if parquet is not None:
-                run_parquet(pending_files, directory, downloader, parquet, config)
+                run_parquet(pending_files, remote_directory, downloader, parquet, config)
             else:
                 assert db is not None
-                run_postgres(pending_files, directory, downloader, db, config)
+                run_postgres(
+                    pending_files,
+                    remote_directory,
+                    downloader,
+                    db,
+                    config,
+                    tracking_directory=tracking_directory,
+                )
 
             if is_parquet:
                 assert parquet is not None
                 parquet.close()
-                manifest = parquet.write_manifest(source_month=directory)
+                manifest = parquet.write_manifest(source_month=tracking_directory)
                 total_rows = manifest["totals"]["rows"]
                 total_size = manifest["totals"]["sizeBytes"] / 1024 / 1024 / 1024
                 logger.info(f"Parquet export complete: {total_rows:,} rows, {total_size:.2f} GB")

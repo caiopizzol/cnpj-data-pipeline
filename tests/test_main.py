@@ -1295,3 +1295,179 @@ def test_failed_load_waits_for_in_flight_downloads_before_releasing_the_lock(cfg
         main(cfg)
 
     assert finished == ["Empresas1.zip"], "main returned while a download was still running"
+
+
+class TestEcfMode:
+    """Test standalone --ecf CLI mode for PostgreSQL and Parquet outputs."""
+
+    @patch("sys.argv", ["main.py", "--ecf", "--force"])
+    def test_parse_args_accepts_ecf_flag(self) -> None:
+        args = parse_args()
+        assert args.ecf is True
+        assert args.force is True
+        assert args.month is None
+        assert args.list is False
+
+    @patch("database.Database")
+    @patch("main.Downloader")
+    @patch("main.parse_args")
+    def test_ecf_and_month_combination_exits(
+        self, mock_args: MagicMock, mock_downloader_cls: MagicMock, mock_db_cls: MagicMock, cfg: Config
+    ) -> None:
+        mock_args.return_value = MagicMock(list=False, month="2024-11", force=False, ecf=True)
+
+        with pytest.raises(SystemExit) as exc_info:
+            main(cfg=cfg)
+
+        assert exc_info.value.code == 1
+        mock_downloader_cls.assert_not_called()
+        mock_db_cls.assert_not_called()
+
+    @patch("main.Downloader")
+    @patch("main.parse_args")
+    def test_ecf_list_mode_prints_only_ecf_zips_without_touching_database(
+        self,
+        mock_args: MagicMock,
+        mock_downloader_cls: MagicMock,
+        cfg: Config,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        mock_args.return_value = MagicMock(list=True, month=None, force=False, ecf=True)
+        mock_downloader = MagicMock()
+        mock_downloader.get_directory_files.return_value = [
+            "entidades-lucro-real.zip",
+            "entidades-imunes-e-isentas.zip",
+            "outro-arquivo.zip",
+        ]
+        mock_downloader_cls.return_value = mock_downloader
+
+        with patch("database.Database") as mock_db_cls:
+            main(cfg=cfg)
+            mock_db_cls.assert_not_called()
+
+        mock_downloader_cls.assert_called_once_with(cfg, share_token=cfg.ecf_share_token)
+        mock_downloader.get_directory_files.assert_called_once_with("")
+        output = capsys.readouterr().out
+        assert "Available ECF files:" in output
+        assert "entidades-imunes-e-isentas.zip" in output
+        assert "entidades-lucro-real.zip" in output
+        assert "outro-arquivo.zip" not in output
+
+    @pytest.mark.parametrize("workers", [1, 2])
+    @pytest.mark.parametrize("strategy", ["upsert", "replace"])
+    def test_ecf_postgres_uses_root_download_and_isolated_tracking_directory(
+        self,
+        workers: int,
+        strategy: str,
+        cfg: Config,
+        tmp_path: Path,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        cfg.output_format = "postgres"
+        cfg.loading_strategy = strategy
+        cfg.process_workers = workers
+        cfg.keep_files = False
+
+        csv_path = tmp_path / "Lucro Real.csv"
+        csv_path.write_text(
+            "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n"
+            "2024,00.000.049/0001-44,0,LUCRO REAL,1\n",
+            encoding="utf-8",
+        )
+
+        with (
+            patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=True, ecf=True)),
+            patch("main.Downloader") as mock_downloader_cls,
+            patch("database.Database") as mock_db_cls,
+        ):
+            mock_downloader = mock_downloader_cls.return_value
+            mock_downloader.get_directory_files.return_value = [
+                "entidades-lucro-real.zip",
+                "renuncia-irpj-csll.zip",
+            ]
+            mock_downloader.download_file.return_value = [csv_path]
+            mock_downloader.download_archives.return_value = downloads([([csv_path], "entidades-lucro-real.zip")])
+
+            mock_db = mock_db_cls.return_value
+            mock_db.get_processed_files.return_value = set()
+
+            main(cfg=cfg)
+
+        mock_downloader_cls.assert_called_once_with(cfg, share_token=cfg.ecf_share_token)
+        mock_downloader.get_directory_files.assert_called_once_with("")
+        mock_downloader.get_latest_directory.assert_not_called()
+        mock_db.ensure_schema.assert_called_once()
+        mock_db.clear_processed_files.assert_called_once_with("regimes-tributarios")
+        mock_db.mark_processed.assert_called_once_with("regimes-tributarios", "entidades-lucro-real.zip")
+        assert "Skipping unsupported source files: renuncia-irpj-csll.zip" in caplog.text
+
+        if workers == 1:
+            mock_downloader.download_archives.assert_called_once_with("", ["entidades-lucro-real.zip"])
+        else:
+            mock_downloader.download_file.assert_called_once_with("", "entidades-lucro-real.zip")
+            if strategy == "replace":
+                mock_db.truncate_tables.assert_called_once_with({"regimes_tributarios"})
+
+        if strategy == "replace":
+            mock_db.bulk_insert.assert_called_once()
+            assert mock_db.bulk_insert.call_args.args[1] == "regimes_tributarios"
+        else:
+            mock_db.bulk_upsert.assert_called_once()
+            assert mock_db.bulk_upsert.call_args.args[1] == "regimes_tributarios"
+
+    def test_ecf_exits_when_no_ecf_archives_are_found(self, cfg: Config) -> None:
+        cfg.output_format = "parquet"
+        with (
+            patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False, ecf=True)),
+            patch("main.Downloader") as mock_downloader_cls,
+        ):
+            mock_downloader = mock_downloader_cls.return_value
+            mock_downloader.get_directory_files.return_value = ["unrelated.zip"]
+
+            with pytest.raises(SystemExit) as exc_info:
+                main(cfg=cfg)
+
+        assert exc_info.value.code == 1
+        mock_downloader.cleanup.assert_called_once()
+
+    def test_ecf_parquet_writes_table_and_manifest(self, cfg: Config, tmp_path: Path) -> None:
+        cfg.output_format = "parquet"
+        cfg.parquet_typed_output = True
+        cfg.process_workers = 1
+        cfg.keep_files = False
+
+        csv_2019 = tmp_path / "Lucro Presumido 2019.csv"
+        csv_2020 = tmp_path / "Lucro Presumido 2020.csv"
+        header = "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n"
+        csv_2019.write_text(header + "2019,00.000.049/0001-44,0,LUCRO PRESUMIDO,1\n", encoding="utf-8")
+        csv_2020.write_text(header + "2020,00.000.049/0001-44,3477793000122,LUCRO PRESUMIDO,2\n", encoding="utf-8")
+
+        with (
+            patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False, ecf=True)),
+            patch("main.Downloader") as mock_downloader_cls,
+        ):
+            mock_downloader = mock_downloader_cls.return_value
+            mock_downloader.get_directory_files.return_value = ["entidades-lucro-presumido.zip"]
+            mock_downloader.download_files.return_value = downloads(
+                [
+                    (csv_2019, "entidades-lucro-presumido.zip"),
+                    (csv_2020, "entidades-lucro-presumido.zip"),
+                ]
+            )
+
+            main(cfg=cfg)
+
+        output = Path(cfg.parquet_output_dir)
+        parquet_file = output / "regimes_tributarios.parquet"
+        assert parquet_file.exists()
+        df = pl.read_parquet(parquet_file)
+        assert df.height == 2
+        assert df["ano"].to_list() == [2019, 2020]
+        assert df["cnpj_basico"].to_list() == ["00000049", "00000049"]
+        assert df["cnpj_da_scp"].to_list() == ["0", "03477793000122"]
+
+        manifest = json.loads((output / "manifest.json").read_text())
+        assert manifest["sourceMonth"] == "regimes-tributarios"
+        assert manifest["tables"]["regimes_tributarios"]["rows"] == 2
+        assert not csv_2019.exists()
+        assert not csv_2020.exists()
