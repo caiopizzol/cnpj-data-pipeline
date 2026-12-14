@@ -13,6 +13,7 @@ Usage:
 """
 
 import argparse
+import hashlib
 import logging
 import shlex
 import subprocess
@@ -26,7 +27,7 @@ from typing import TYPE_CHECKING, TextIO
 from tqdm import tqdm
 
 from config import Config
-from downloader import Downloader
+from downloader import Downloader, RemoteFile
 from file_types import FILE_MAPPINGS, get_zip_file_type
 from file_types import get_file_priority as get_file_priority
 from file_types import group_files_by_dependency as group_files_by_dependency
@@ -41,6 +42,37 @@ logger = logging.getLogger(__name__)
 
 ECF_DIRECTORY = "regimes-tributarios"
 ECF_FILE_TYPE = "REGIMETRIBUTARIOCSV"
+ECF_MANIFEST_FILENAME = "manifest-ecf.json"
+
+
+def ecf_tracking_directory(remote_files: list[RemoteFile]) -> str:
+    """Build a versioned ECF tracking identifier from remote archive metadata.
+
+    Hashes the sorted remote archive version tokens (ETag / Last-Modified / size)
+    into ``regimes-tributarios@<12-hex>`` (32 chars, fits VARCHAR(50)) so
+    in-place archive updates trigger refreshes in both PostgreSQL and Parquet.
+    Falls back to ``regimes-tributarios`` when no remote version metadata exists.
+    """
+    versioned = sorted((rf.name, rf.version_token) for rf in remote_files if rf.version_token)
+    if not versioned:
+        return ECF_DIRECTORY
+    payload = "\n".join(f"{name}\t{token}" for name, token in versioned).encode("utf-8")
+    digest = hashlib.sha256(payload).hexdigest()[:12]
+    return f"{ECF_DIRECTORY}@{digest}"
+
+
+def _should_refresh_ecf_table(parquet: "ParquetWriter", table: str, force: bool) -> bool:
+    """Return True when an existing ECF Parquet table should be refreshed in place."""
+    if force:
+        return True
+    stored = parquet.table_provenance(table)
+    stored_source = stored.get("cnpj.sourceMonth", "")
+    expected_source = parquet.provenance["cnpj.sourceMonth"]
+    return (
+        bool(expected_source)
+        and stored_source != expected_source
+        and (stored_source == ECF_DIRECTORY or stored_source.startswith(f"{ECF_DIRECTORY}@"))
+    )
 
 
 def parse_args() -> argparse.Namespace:
@@ -57,7 +89,7 @@ def parse_args() -> argparse.Namespace:
         "--force",
         "-f",
         action="store_true",
-        help="Force PostgreSQL re-processing even if already processed",
+        help="Force re-processing even if already processed (PostgreSQL, and ECF Parquet refresh)",
     )
     parser.add_argument(
         "--ecf",
@@ -177,16 +209,29 @@ def run_post_file_command(path: Path, command: list[str]) -> None:
 
 
 def run_parquet(
-    pending_files: list[str], directory: str, downloader: Downloader, parquet: "ParquetWriter", config: Config
+    pending_files: list[str],
+    directory: str,
+    downloader: Downloader,
+    parquet: "ParquetWriter",
+    config: Config,
+    *,
+    is_ecf: bool = False,
+    force: bool = False,
 ) -> None:
     command = shlex.split(config.post_file_command)
     existing_tables: set[str] = set()
+    refreshed_tables: set[str] = set()
     # Validate all existing tables before downloading or publishing any new ones.
     for filename in pending_files:
         file_type = get_zip_file_type(filename)
         if file_type and file_type in FILE_MAPPINGS:
             table = FILE_MAPPINGS[file_type]
             if (Path(config.parquet_output_dir) / f"{table}.parquet").exists():
+                if is_ecf and table not in existing_tables and _should_refresh_ecf_table(parquet, table, force):
+                    if table not in refreshed_tables:
+                        logger.info(f"Refreshing {table}.parquet (ECF source updated or --force requested)")
+                        refreshed_tables.add(table)
+                    continue
                 if table not in parquet.stats:
                     parquet.include_existing_table(table)
                 existing_tables.add(table)
@@ -210,8 +255,7 @@ def run_parquet(
             if not ft or ft not in FILE_MAPPINGS:
                 continue
             table_name = FILE_MAPPINGS[ft]
-            parquet_path = Path(config.parquet_output_dir) / f"{table_name}.parquet"
-            if parquet_path.exists():
+            if table_name in existing_tables:
                 if table_name not in skipped_tables:
                     logger.info(f"Skipping {table_name} (already exported)")
                     skipped_tables.add(table_name)
@@ -385,7 +429,12 @@ def main(cfg: Config | None = None) -> None:
         return
 
     with run_lock(config.temp_dir):
-        downloader = Downloader(config, share_token=config.ecf_share_token) if is_ecf else Downloader(config)
+        is_force = args.force is True
+        downloader = (
+            Downloader(config, share_token=config.ecf_share_token, force_download=is_force)
+            if is_ecf
+            else Downloader(config)
+        )
         is_parquet = config.output_format == "parquet"
 
         if not is_parquet and not config.database_url:
@@ -399,12 +448,18 @@ def main(cfg: Config | None = None) -> None:
             from database import Database
 
             db = Database(config.database_url, retry_attempts=config.retry_attempts)
-            db.ensure_schema()
+            db.ensure_schema(include_ecf=is_ecf)
 
         try:
             if is_ecf:
                 remote_directory = ""
-                tracking_directory = ECF_DIRECTORY
+                remote_entries = downloader.get_directory_file_metadata(remote_directory)
+                supported_entries = [
+                    entry for entry in remote_entries if get_zip_file_type(entry.name) == ECF_FILE_TYPE
+                ]
+                unsupported = [entry.name for entry in remote_entries if get_zip_file_type(entry.name) != ECF_FILE_TYPE]
+                all_files = [entry.name for entry in supported_entries]
+                tracking_directory = ecf_tracking_directory(supported_entries)
             else:
                 if args.month:
                     available = downloader.get_available_directories()
@@ -415,6 +470,13 @@ def main(cfg: Config | None = None) -> None:
                 else:
                     remote_directory = downloader.get_latest_directory()
                 tracking_directory = remote_directory
+                all_files = downloader.get_directory_files(remote_directory)
+                unsupported = [name for name in all_files if get_zip_file_type(name) is None]
+
+            if unsupported:
+                logger.warning("Skipping unsupported source files: %s", ", ".join(unsupported))
+            if is_ecf and not all_files:
+                raise ValueError("No ECF files found")
 
             if is_parquet:
                 from parquet_writer import ParquetWriter
@@ -424,21 +486,10 @@ def main(cfg: Config | None = None) -> None:
                 )
                 logger.info(f"Parquet mode: output to {config.parquet_output_dir}")
 
-            # Handle --force mode (database only)
-            if args.force and db:
+            # Handle --force mode (database clearing; ECF Parquet refresh is handled in run_parquet)
+            if is_force and db:
                 logger.info(f"Force mode: clearing processed files for {tracking_directory}")
                 db.clear_processed_files(tracking_directory)
-
-            all_files = downloader.get_directory_files(remote_directory)
-            if is_ecf:
-                unsupported = [name for name in all_files if get_zip_file_type(name) != ECF_FILE_TYPE]
-                all_files = [name for name in all_files if get_zip_file_type(name) == ECF_FILE_TYPE]
-            else:
-                unsupported = [name for name in all_files if get_zip_file_type(name) is None]
-            if unsupported:
-                logger.warning("Skipping unsupported source files: %s", ", ".join(unsupported))
-            if is_ecf and not all_files:
-                raise ValueError("No ECF files found")
 
             if db:
                 processed = db.get_processed_files(tracking_directory)
@@ -455,7 +506,15 @@ def main(cfg: Config | None = None) -> None:
             pending_files.sort(key=get_file_priority)
 
             if parquet is not None:
-                run_parquet(pending_files, remote_directory, downloader, parquet, config)
+                run_parquet(
+                    pending_files,
+                    remote_directory,
+                    downloader,
+                    parquet,
+                    config,
+                    is_ecf=is_ecf,
+                    force=is_force,
+                )
             else:
                 assert db is not None
                 run_postgres(
@@ -470,7 +529,8 @@ def main(cfg: Config | None = None) -> None:
             if is_parquet:
                 assert parquet is not None
                 parquet.close()
-                manifest = parquet.write_manifest(source_month=tracking_directory)
+                manifest_filename = ECF_MANIFEST_FILENAME if is_ecf else "manifest.json"
+                manifest = parquet.write_manifest(source_month=tracking_directory, filename=manifest_filename)
                 total_rows = manifest["totals"]["rows"]
                 total_size = manifest["totals"]["sizeBytes"] / 1024 / 1024 / 1024
                 logger.info(f"Parquet export complete: {total_rows:,} rows, {total_size:.2f} GB")

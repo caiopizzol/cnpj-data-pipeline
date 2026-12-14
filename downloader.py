@@ -43,6 +43,32 @@ MAX_RETRY_BACKOFF_SECONDS = 120
 
 
 @dataclass(frozen=True)
+class RemoteFile:
+    """Metadata for a ZIP archive advertised by a WebDAV PROPFIND listing."""
+
+    name: str
+    etag: str = ""
+    last_modified: str = ""
+    size: int | None = None
+
+    @property
+    def version_token(self) -> str:
+        """Stable version identifier for detecting in-place remote archive updates."""
+        cleaned_etag = self.etag.strip()
+        if cleaned_etag.startswith("W/"):
+            cleaned_etag = cleaned_etag[2:].strip()
+        cleaned_etag = cleaned_etag.strip('"')
+        if cleaned_etag:
+            return cleaned_etag
+        parts: list[str] = []
+        if self.last_modified.strip():
+            parts.append(self.last_modified.strip())
+        if self.size is not None:
+            parts.append(str(self.size))
+        return "|".join(parts)
+
+
+@dataclass(frozen=True)
 class ConcurrencyDegradation:
     """A one-way adaptive concurrency change triggered by cumulative stalls."""
 
@@ -128,11 +154,13 @@ class AdaptiveDownloadConcurrency:
 class Downloader:
     """Download and extract CNPJ data files with parallel support."""
 
-    def __init__(self, config: Config, share_token: str | None = None):
+    def __init__(self, config: Config, share_token: str | None = None, force_download: bool = False):
         self.config = config
         self.temp_path = Path(config.temp_dir)
         self.temp_path.mkdir(exist_ok=True)
         self.auth = (share_token if share_token is not None else config.share_token, "")
+        self.force_download = force_download
+        self._remote_versions: dict[tuple[str, str], str] = {}
         self._owned_paths: set[Path] = set()
         # One limiter per run: every download path, including PROCESS_WORKERS
         # threads calling download_file, shares DOWNLOAD_WORKERS and its backoff.
@@ -175,11 +203,11 @@ class Downloader:
         """Get the latest data directory from Receita Federal."""
         return self.get_available_directories()[-1]
 
-    def get_directory_files(self, directory: str = "") -> list[str]:
-        """Get list of ZIP files in a directory (or the share root when empty)."""
+    def get_directory_file_metadata(self, directory: str = "") -> list[RemoteFile]:
+        """Get ZIP filenames and remote version metadata from a directory (or share root)."""
         root = self._propfind(directory)
 
-        files: list[str] = []
+        files: list[RemoteFile] = []
         for response in root.findall("d:response", DAV_NS):
             href_element = response.find("d:href", DAV_NS)
             if href_element is None or href_element.text is None:
@@ -187,10 +215,25 @@ class Downloader:
             href = href_element.text
             # Extract .zip filenames from href
             match = re.search(r"/([^/]+\.zip)$", href, re.IGNORECASE)
-            if match:
-                files.append(match.group(1))
+            if not match:
+                continue
+
+            name = match.group(1)
+            etag = response.findtext(".//d:getetag", default="", namespaces=DAV_NS).strip()
+            last_modified = response.findtext(".//d:getlastmodified", default="", namespaces=DAV_NS).strip()
+            size_text = response.findtext(".//d:getcontentlength", default="", namespaces=DAV_NS).strip()
+            size = int(size_text) if size_text.isdigit() else None
+
+            remote_file = RemoteFile(name=name, etag=etag, last_modified=last_modified, size=size)
+            if remote_file.version_token:
+                self._remote_versions[(directory, name)] = remote_file.version_token
+            files.append(remote_file)
 
         return files
+
+    def get_directory_files(self, directory: str = "") -> list[str]:
+        """Get list of ZIP files in a directory (or the share root when empty)."""
+        return [remote_file.name for remote_file in self.get_directory_file_metadata(directory)]
 
     def download_file(self, directory: str, filename: str) -> list[Path]:
         """Download and extract a single ZIP file. Returns list of extracted CSV paths."""
@@ -261,14 +304,41 @@ class Downloader:
         zip_path = self.temp_path / f"{self._directory_slug(directory)}.{filename}"
         self._owned_paths.add(zip_path)
 
-        # Skip download if keeping files and valid ZIP already exists
+        # Skip download if keeping files and valid, up-to-date ZIP already exists
         # Use info logging when tqdm is disabled (e.g., Docker, CI)
         log = logger.info if os.environ.get("TQDM_DISABLE") else logger.debug
+        expected_version = self._remote_versions.get((directory, filename), "")
+        version_path = zip_path.with_name(f"{zip_path.name}.version")
+        part_path = zip_path.with_name(f"{filename}.{self._directory_slug(directory)}.part")
+        part_version_path = part_path.with_name(f"{part_path.name}.version")
 
-        if self.config.keep_files and zip_path.exists() and self._cached_zip_is_valid(zip_path):
+        if (
+            self.config.keep_files
+            and not self.force_download
+            and zip_path.exists()
+            and self._cached_zip_version_matches(zip_path, expected_version, part_path)
+            and self._cached_zip_is_valid(zip_path)
+        ):
             log(f"Using cached: {filename}")
         else:
+            if self.force_download:
+                part_path.unlink(missing_ok=True)
+                part_version_path.unlink(missing_ok=True)
+                version_path.unlink(missing_ok=True)
+            elif expected_version:
+                if part_path.exists():
+                    part_version = (
+                        part_version_path.read_text(encoding="utf-8").strip() if part_version_path.exists() else ""
+                    )
+                    if part_version != expected_version:
+                        logger.info(f"Discarding partial download for {filename}: remote version changed")
+                        part_path.unlink(missing_ok=True)
+                part_version_path.write_text(expected_version, encoding="utf-8")
             self._download_zip(url, directory, filename, zip_path, log)
+            part_version_path.unlink(missing_ok=True)
+            if self.config.keep_files and expected_version:
+                version_path.write_text(expected_version, encoding="utf-8")
+                self._owned_paths.add(version_path)
 
         # Extract CSV files
         extracted_files: list[Path] = []
@@ -328,6 +398,7 @@ class Downloader:
             if not part_file.name.endswith(suffix):
                 logger.info(f"Removing stale partial from another source directory: {part_file.name}")
                 part_file.unlink(missing_ok=True)
+                part_file.with_name(f"{part_file.name}.version").unlink(missing_ok=True)
 
     def _download_zip(
         self,
@@ -638,6 +709,20 @@ class Downloader:
         status_code = getattr(response, "status_code", 200)
         return status_code if isinstance(status_code, int) else 200
 
+    def _cached_zip_version_matches(self, zip_path: Path, expected_version: str, part_path: Path) -> bool:
+        """Check cached ZIP version sidecar against remote version; delete stale artifacts when outdated."""
+        if not expected_version:
+            return True
+        version_path = zip_path.with_name(f"{zip_path.name}.version")
+        cached_version = version_path.read_text(encoding="utf-8").strip() if version_path.exists() else ""
+        if cached_version != expected_version:
+            logger.info(f"Cached ZIP {zip_path.name} is outdated; re-downloading")
+            zip_path.unlink(missing_ok=True)
+            version_path.unlink(missing_ok=True)
+            part_path.unlink(missing_ok=True)
+            return False
+        return True
+
     def _cached_zip_is_valid(self, zip_path: Path) -> bool:
         """CRC-validate a cached ZIP; delete it when corrupt so it is re-downloaded."""
         try:
@@ -645,6 +730,7 @@ class Downloader:
         except (zipfile.BadZipFile, OSError) as exc:
             logger.warning(f"Cached ZIP {zip_path.name} is invalid ({exc}); re-downloading")
             zip_path.unlink(missing_ok=True)
+            zip_path.with_name(f"{zip_path.name}.version").unlink(missing_ok=True)
             return False
         return True
 

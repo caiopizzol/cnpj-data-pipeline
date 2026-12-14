@@ -17,10 +17,30 @@ FILE_MAPPINGS = {
 
 ECF_CSV_PATTERNS = (
     "IMUNES E ISENTAS",
+    "IMUNES-E-ISENTAS",
     "LUCRO ARBITRADO",
     "LUCRO PRESUMIDO",
     "LUCRO REAL",
 )
+
+# Current Receita Federal Imunes e Isentas archives (Dec 2026+) ship 12
+# pipe-delimited columns with one row per ECF filing instead of the 5-column
+# comma-delimited aggregated layout used by the Lucro Real/Presumido/Arbitrado
+# archives.
+ECF_DETAILED_COLUMNS = [
+    "cnpj",
+    "razao_social",
+    "cod_scp",
+    "dt_ini",
+    "dt_fin",
+    "forma_trib",
+    "cod_tipo_entidade",
+    "tipo_entidade",
+    "sit_especial",
+    "cnae",
+    "cod_nat",
+    "f0000_ano",
+]
 
 # Column names by file type
 COLUMNS = {

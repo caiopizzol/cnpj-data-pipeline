@@ -67,6 +67,8 @@ class TestGetFileType:
         test_cases = [
             "Imunes e Isentas.csv",
             "imunes e isentas.csv",
+            "imunes-e-isentas-2019-2020.csv",
+            "imunes-e-isentas-2025.csv",
             "Lucro Arbitrado.csv",
             "Lucro Presumido 2019.csv",
             "Lucro Presumido 2024.csv",
@@ -832,6 +834,69 @@ class TestProcessFile:
         assert results == []
         assert ecf_file.exists()
 
+    def test_handles_empty_ecf_csv(self, tmp_path: Path) -> None:
+        """An empty ECF CSV yields no batches without raising layout drift."""
+        ecf_file = tmp_path / "imunes-e-isentas-2025.csv"
+        ecf_file.write_text("", encoding="utf-8")
+
+        results = list(process_file(ecf_file))
+
+        assert results == []
+        assert ecf_file.exists()
+
+    @pytest.mark.parametrize("typed", [False, True])
+    def test_processes_detailed_pipe_imunes_e_isentas_csv(self, tmp_path: Path, typed: bool) -> None:
+        """12-column pipe-delimited Imunes e Isentas files map to regimes_tributarios and count filings."""
+        ecf_file = tmp_path / "imunes-e-isentas-2019-2020.csv"
+        ecf_file.write_text(
+            "\ufeffcnpj|razao_social|cod_scp|dt_ini|dt_fin|forma_trib|"
+            "cod_tipo_entidade|tipo_entidade|sit_especial|cnae|cod_nat|f0000_ano\n"
+            '20.314.256/0001-80|CLUBE "SEMPRE AMIGOS|0|01/01/2020|30/06/2020|IMUNE DE IRPJ|'
+            "4|ASSOCIACAO CIVIL|CISAO PARCIAL|9491000|3220|2020\n"
+            '20.314.256/0001-80|CLUBE "SEMPRE AMIGOS|0|01/07/2020|31/12/2020|IMUNE DE IRPJ|'
+            "4|ASSOCIACAO CIVIL|NORMAL (SEM OCORRENCIA DE SITUACAO ESPECIAL OU EVENTO)|9491000|3220|2020\n"
+            "33.468.736/0001-48|UNIDADE ESCOLAR|3477793000122|15/04/2019|31/12/2019|ISENTO DO IRPJ|"
+            "2|EDUCACIONAL|NORMAL (SEM OCORRENCIA DE SITUACAO ESPECIAL OU EVENTO)|8550301|3999|2019\n",
+            encoding="utf-8",
+        )
+
+        results = list(process_file(ecf_file, batch_size=1, typed=typed))
+
+        assert ecf_file.exists()
+        assert len(results) == 2
+        assert all(table == "regimes_tributarios" for _, table, _ in results)
+        df = pl.concat([batch for batch, _, _ in results])
+        assert df.columns == [
+            "ano",
+            "cnpj",
+            "cnpj_basico",
+            "cnpj_da_scp",
+            "forma_de_tributacao",
+            "quantidade_de_escrituracoes",
+        ]
+        assert df["cnpj"].to_list() == ["20314256000180", "33468736000148"]
+        assert df["cnpj_basico"].to_list() == ["20314256", "33468736"]
+        assert df["cnpj_da_scp"].to_list() == ["0", "03477793000122"]
+        assert df["forma_de_tributacao"].to_list() == ["IMUNE DE IRPJ", "ISENTO DO IRPJ"]
+        if typed:
+            assert df["ano"].to_list() == [2020, 2019]
+            assert df["quantidade_de_escrituracoes"].to_list() == [2, 1]
+            assert df["ano"].dtype == pl.Int32
+            assert df["quantidade_de_escrituracoes"].dtype == pl.Int32
+        else:
+            assert df["ano"].to_list() == ["2020", "2019"]
+            assert df["quantidade_de_escrituracoes"].to_list() == ["2", "1"]
+
+    def test_handles_header_only_detailed_pipe_ecf_csv(self, tmp_path: Path) -> None:
+        ecf_file = tmp_path / "imunes-e-isentas-2025.csv"
+        ecf_file.write_text(
+            "cnpj|razao_social|cod_scp|dt_ini|dt_fin|forma_trib|"
+            "cod_tipo_entidade|tipo_entidade|sit_especial|cnae|cod_nat|f0000_ano\n",
+            encoding="utf-8",
+        )
+
+        assert list(process_file(ecf_file)) == []
+
 
 class TestTypedCasts:
     """apply_typed_casts brings Parquet output to type-parity with Postgres.
@@ -994,3 +1059,23 @@ class TestLayoutDriftDetection:
             list(process_file(bad_ecf))
         assert "expected 5" in str(exc.value)
         assert "got 6" in str(exc.value)
+
+    def test_ecf_layout_drift_raises_on_unexpected_pipe_delimited_header(self, tmp_path: Path) -> None:
+        """Pipe-delimited ECF CSVs must match the 12-column Imunes e Isentas header."""
+        bad_ecf = tmp_path / "imunes-e-isentas-2025.csv"
+        bad_ecf.write_text("cnpj|razao_social|cod_scp|f0000_ano\n", encoding="utf-8")
+        with pytest.raises(LayoutDriftError, match="expected 12 pipe-delimited columns"):
+            list(process_file(bad_ecf))
+
+    def test_check_layout_accepts_both_ecf_formats(self, tmp_path: Path) -> None:
+        standard = tmp_path / "Lucro Real.csv"
+        standard.write_text("ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n", encoding="utf-8")
+        detailed = tmp_path / "imunes-e-isentas-2025.csv"
+        detailed.write_text(
+            "cnpj|razao_social|cod_scp|dt_ini|dt_fin|forma_trib|"
+            "cod_tipo_entidade|tipo_entidade|sit_especial|cnae|cod_nat|f0000_ano\n",
+            encoding="utf-8",
+        )
+
+        check_layout(standard, "REGIMETRIBUTARIOCSV")
+        check_layout(detailed, "REGIMETRIBUTARIOCSV")

@@ -14,8 +14,10 @@ import polars as pl
 import pytest
 
 from config import Config
-from downloader import Downloader
+from downloader import Downloader, RemoteFile
 from main import (
+    ECF_MANIFEST_FILENAME,
+    ecf_tracking_directory,
     get_file_priority,
     group_files_by_dependency,
     main,
@@ -1381,10 +1383,11 @@ class TestEcfMode:
             patch("database.Database") as mock_db_cls,
         ):
             mock_downloader = mock_downloader_cls.return_value
-            mock_downloader.get_directory_files.return_value = [
-                "entidades-lucro-real.zip",
-                "renuncia-irpj-csll.zip",
+            remote_files = [
+                RemoteFile(name="entidades-lucro-real.zip", etag='"etag-lr-1"'),
+                RemoteFile(name="renuncia-irpj-csll.zip", etag='"etag-other"'),
             ]
+            mock_downloader.get_directory_file_metadata.return_value = remote_files
             mock_downloader.download_file.return_value = [csv_path]
             mock_downloader.download_archives.return_value = downloads([([csv_path], "entidades-lucro-real.zip")])
 
@@ -1393,12 +1396,14 @@ class TestEcfMode:
 
             main(cfg=cfg)
 
-        mock_downloader_cls.assert_called_once_with(cfg, share_token=cfg.ecf_share_token)
-        mock_downloader.get_directory_files.assert_called_once_with("")
+        expected_tracking = ecf_tracking_directory([remote_files[0]])
+        assert expected_tracking.startswith("regimes-tributarios@")
+        mock_downloader_cls.assert_called_once_with(cfg, share_token=cfg.ecf_share_token, force_download=True)
+        mock_downloader.get_directory_file_metadata.assert_called_once_with("")
         mock_downloader.get_latest_directory.assert_not_called()
-        mock_db.ensure_schema.assert_called_once()
-        mock_db.clear_processed_files.assert_called_once_with("regimes-tributarios")
-        mock_db.mark_processed.assert_called_once_with("regimes-tributarios", "entidades-lucro-real.zip")
+        mock_db.ensure_schema.assert_called_once_with(include_ecf=True)
+        mock_db.clear_processed_files.assert_called_once_with(expected_tracking)
+        mock_db.mark_processed.assert_called_once_with(expected_tracking, "entidades-lucro-real.zip")
         assert "Skipping unsupported source files: renuncia-irpj-csll.zip" in caplog.text
 
         if workers == 1:
@@ -1422,7 +1427,7 @@ class TestEcfMode:
             patch("main.Downloader") as mock_downloader_cls,
         ):
             mock_downloader = mock_downloader_cls.return_value
-            mock_downloader.get_directory_files.return_value = ["unrelated.zip"]
+            mock_downloader.get_directory_file_metadata.return_value = [RemoteFile(name="unrelated.zip")]
 
             with pytest.raises(SystemExit) as exc_info:
                 main(cfg=cfg)
@@ -1430,11 +1435,19 @@ class TestEcfMode:
         assert exc_info.value.code == 1
         mock_downloader.cleanup.assert_called_once()
 
-    def test_ecf_parquet_writes_table_and_manifest(self, cfg: Config, tmp_path: Path) -> None:
+    def test_ecf_parquet_writes_isolated_manifest_and_preserves_monthly_manifest(
+        self, cfg: Config, tmp_path: Path
+    ) -> None:
         cfg.output_format = "parquet"
         cfg.parquet_typed_output = True
         cfg.process_workers = 1
         cfg.keep_files = False
+
+        output = Path(cfg.parquet_output_dir)
+        monthly = ParquetWriter(output, source_month="2024-11", typed=True)
+        monthly.write_batch(pl.DataFrame({"codigo": ["0111301"], "descricao": ["Cultivo"]}), "cnaes")
+        monthly.close()
+        monthly_manifest = monthly.write_manifest(source_month="2024-11")
 
         csv_2019 = tmp_path / "Lucro Presumido 2019.csv"
         csv_2020 = tmp_path / "Lucro Presumido 2020.csv"
@@ -1447,7 +1460,8 @@ class TestEcfMode:
             patch("main.Downloader") as mock_downloader_cls,
         ):
             mock_downloader = mock_downloader_cls.return_value
-            mock_downloader.get_directory_files.return_value = ["entidades-lucro-presumido.zip"]
+            remote = [RemoteFile(name="entidades-lucro-presumido.zip", etag='"etag-lp-1"')]
+            mock_downloader.get_directory_file_metadata.return_value = remote
             mock_downloader.download_files.return_value = downloads(
                 [
                     (csv_2019, "entidades-lucro-presumido.zip"),
@@ -1457,7 +1471,6 @@ class TestEcfMode:
 
             main(cfg=cfg)
 
-        output = Path(cfg.parquet_output_dir)
         parquet_file = output / "regimes_tributarios.parquet"
         assert parquet_file.exists()
         df = pl.read_parquet(parquet_file)
@@ -1466,8 +1479,146 @@ class TestEcfMode:
         assert df["cnpj_basico"].to_list() == ["00000049", "00000049"]
         assert df["cnpj_da_scp"].to_list() == ["0", "03477793000122"]
 
-        manifest = json.loads((output / "manifest.json").read_text())
-        assert manifest["sourceMonth"] == "regimes-tributarios"
-        assert manifest["tables"]["regimes_tributarios"]["rows"] == 2
+        assert json.loads((output / "manifest.json").read_text()) == monthly_manifest
+        ecf_manifest = json.loads((output / ECF_MANIFEST_FILENAME).read_text())
+        assert ecf_manifest["sourceMonth"] == ecf_tracking_directory(remote)
+        assert ecf_manifest["tables"]["regimes_tributarios"]["rows"] == 2
         assert not csv_2019.exists()
         assert not csv_2020.exists()
+
+    def test_ecf_parquet_refreshes_on_updated_etag_and_force(
+        self, cfg: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """End-to-end local WebDAV ECF Parquet run: resume on same ETag, refresh on new ETag or --force."""
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from io import BytesIO
+        from threading import Thread
+
+        pipe_header = (
+            "cnpj|razao_social|cod_scp|dt_ini|dt_fin|forma_trib|"
+            "cod_tipo_entidade|tipo_entidade|sit_especial|cnae|cod_nat|f0000_ano\n"
+        )
+        server_etag = '"imunes-v1"'
+        server_rows = (
+            "20.314.256/0001-80|IGREJA V1|0|01/01/2020|31/12/2020|IMUNE DE IRPJ|"
+            "4|ASSOCIACAO CIVIL|NORMAL|9491000|3220|2020\n"
+        )
+        server_downloads: list[str] = []
+
+        class EcfHandler(BaseHTTPRequestHandler):
+            def do_PROPFIND(self) -> None:
+                body = (
+                    '<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">'
+                    "<d:response><d:href>/entidades-imunes-e-isentas.zip</d:href>"
+                    f"<d:propstat><d:prop><d:getetag>{server_etag}</d:getetag></d:prop></d:propstat>"
+                    "</d:response></d:multistatus>"
+                ).encode()
+                self.send_response(207)
+                self.send_header("Content-Type", "application/xml")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self) -> None:
+                server_downloads.append(self.path)
+                buf = BytesIO()
+                with zipfile.ZipFile(buf, "w") as zf:
+                    zf.writestr("imunes-e-isentas-2019-2020.csv", (pipe_header + server_rows).encode("utf-8"))
+                payload = buf.getvalue()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+        monkeypatch.setenv("no_proxy", "127.0.0.1")
+
+        with HTTPServer(("127.0.0.1", 0), EcfHandler) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                cfg.base_url = f"http://127.0.0.1:{server.server_port}"
+                cfg.output_format = "parquet"
+                cfg.parquet_typed_output = True
+                cfg.keep_files = True
+                cfg.process_workers = 1
+
+                # 1. Initial export
+                with patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False, ecf=True)):
+                    main(cfg=cfg)
+                output = Path(cfg.parquet_output_dir)
+                assert server_downloads == ["/entidades-imunes-e-isentas.zip"]
+                df1 = pl.read_parquet(output / "regimes_tributarios.parquet")
+                assert df1["quantidade_de_escrituracoes"].to_list() == [1]
+
+                # 2. Same ETag skips download
+                server_downloads.clear()
+                with patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False, ecf=True)):
+                    main(cfg=cfg)
+                assert server_downloads == []
+
+                # 3. Updated archive under the same ZIP name with new ETag refreshes cache & Parquet
+                server_etag = '"imunes-v2"'
+                server_rows = (
+                    "20.314.256/0001-80|IGREJA V2|0|01/01/2020|30/06/2020|IMUNE DE IRPJ|"
+                    "4|ASSOCIACAO CIVIL|CISAO PARCIAL|9491000|3220|2020\n"
+                    "20.314.256/0001-80|IGREJA V2|0|01/07/2020|31/12/2020|IMUNE DE IRPJ|"
+                    "4|ASSOCIACAO CIVIL|NORMAL|9491000|3220|2020\n"
+                )
+                with patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False, ecf=True)):
+                    main(cfg=cfg)
+                assert server_downloads == ["/entidades-imunes-e-isentas.zip"]
+                df2 = pl.read_parquet(output / "regimes_tributarios.parquet")
+                assert df2["quantidade_de_escrituracoes"].to_list() == [2]
+
+                # 4. --force refreshes even when ETag is unchanged
+                server_downloads.clear()
+                with patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=True, ecf=True)):
+                    main(cfg=cfg)
+                assert server_downloads == ["/entidades-imunes-e-isentas.zip"]
+            finally:
+                server.shutdown()
+                thread.join(timeout=5)
+
+    def test_ecf_postgres_recognizes_updated_etag_with_new_tracking_directory(
+        self, cfg: Config, tmp_path: Path
+    ) -> None:
+        cfg.output_format = "postgres"
+        cfg.process_workers = 1
+        csv_path = tmp_path / "Lucro Real.csv"
+        csv_path.write_text(
+            "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n"
+            "2024,00.000.049/0001-44,0,LUCRO REAL,1\n",
+            encoding="utf-8",
+        )
+
+        v1 = [RemoteFile(name="entidades-lucro-real.zip", etag='"v1"')]
+        v2 = [RemoteFile(name="entidades-lucro-real.zip", etag='"v2"')]
+        dir_v1 = ecf_tracking_directory(v1)
+        dir_v2 = ecf_tracking_directory(v2)
+        assert dir_v1 != dir_v2
+        assert ecf_tracking_directory([RemoteFile(name="entidades-lucro-real.zip")]) == "regimes-tributarios"
+
+        processed_by_dir: dict[str, set[str]] = {dir_v1: {"entidades-lucro-real.zip"}}
+
+        def get_processed(directory: str) -> set[str]:
+            return processed_by_dir.get(directory, set())
+
+        with (
+            patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False, ecf=True)),
+            patch("main.Downloader") as mock_downloader_cls,
+            patch("database.Database") as mock_db_cls,
+        ):
+            mock_downloader = mock_downloader_cls.return_value
+            mock_downloader.get_directory_file_metadata.return_value = v2
+            mock_downloader.download_archives.return_value = downloads([([csv_path], "entidades-lucro-real.zip")])
+            mock_db = mock_db_cls.return_value
+            mock_db.get_processed_files.side_effect = get_processed
+
+            main(cfg=cfg)
+
+        mock_db.mark_processed.assert_called_once_with(dir_v2, "entidades-lucro-real.zip")

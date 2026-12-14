@@ -1,5 +1,6 @@
 """Tests for database module."""
 
+from pathlib import Path
 from typing import cast
 from unittest.mock import MagicMock, patch
 
@@ -7,7 +8,7 @@ import polars as pl
 import psycopg2
 import pytest
 
-from database import Database
+from database import ECF_SCHEMA_SQL, Database
 
 
 class DatabaseProbe(Database):
@@ -419,19 +420,85 @@ def test_schema_query_without_row_fails(connected_db: DatabaseProbe) -> None:
     conn.rollback.assert_called_once()
 
 
-def test_ensure_schema_checks_both_processed_files_and_regimes_tributarios(connected_db: DatabaseProbe) -> None:
-    """Existing cadastral databases missing regimes_tributarios must re-apply initial.sql."""
+def test_ensure_schema_monthly_only_checks_processed_files(connected_db: DatabaseProbe) -> None:
+    """Monthly runs must not replay initial.sql when processed_files already exists."""
     mock_cur = MagicMock()
-    mock_cur.fetchone.return_value = (None,)
+    mock_cur.fetchone.return_value = ("processed_files",)
     conn = cast(MagicMock, connected_db.conn)
     conn.cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
     conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
 
-    connected_db.ensure_schema()
+    connected_db.ensure_schema(include_ecf=False)
 
+    assert mock_cur.execute.call_count == 1
+    check_sql = mock_cur.execute.call_args_list[0][0][0]
+    assert "to_regclass('processed_files')" in check_sql
+    assert "regimes_tributarios" not in check_sql
+    conn.commit.assert_not_called()
+
+
+def test_ensure_schema_ecf_upgrades_existing_db_with_ecf_ddl_only(connected_db: DatabaseProbe) -> None:
+    """When processed_files exists but regimes_tributarios is absent, apply only ECF DDL."""
+    mock_cur = MagicMock()
+    mock_cur.fetchone.return_value = ("processed_files", None)
+    conn = cast(MagicMock, connected_db.conn)
+    conn.cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
+    conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
+
+    connected_db.ensure_schema(include_ecf=True)
+
+    assert mock_cur.execute.call_count == 2
     check_sql = mock_cur.execute.call_args_list[0][0][0]
     assert "to_regclass('processed_files')" in check_sql
     assert "to_regclass('regimes_tributarios')" in check_sql
     ddl = mock_cur.execute.call_args_list[1][0][0]
     assert "CREATE TABLE IF NOT EXISTS regimes_tributarios" in ddl
+    assert "idx_regimes_tributarios_cnpj_basico" in ddl
+    assert "idx_regimes_tributarios_ano" in ddl
+    assert "estabelecimentos" not in ddl
+    assert "socios" not in ddl
     conn.commit.assert_called_once()
+
+
+def test_ensure_schema_ecf_noop_when_both_tables_exist(connected_db: DatabaseProbe) -> None:
+    mock_cur = MagicMock()
+    mock_cur.fetchone.return_value = ("processed_files", "regimes_tributarios")
+    conn = cast(MagicMock, connected_db.conn)
+    conn.cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
+    conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
+
+    connected_db.ensure_schema(include_ecf=True)
+
+    assert mock_cur.execute.call_count == 1
+    conn.commit.assert_not_called()
+
+
+def test_ensure_schema_ecf_applies_initial_sql_on_fresh_db(connected_db: DatabaseProbe) -> None:
+    mock_cur = MagicMock()
+    mock_cur.fetchone.return_value = (None, None)
+    conn = cast(MagicMock, connected_db.conn)
+    conn.cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
+    conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
+
+    connected_db.ensure_schema(include_ecf=True)
+
+    assert mock_cur.execute.call_count == 2
+    ddl = mock_cur.execute.call_args_list[1][0][0]
+    assert "CREATE TABLE IF NOT EXISTS processed_files" in ddl
+    assert "CREATE TABLE IF NOT EXISTS regimes_tributarios" in ddl
+    conn.commit.assert_called_once()
+
+
+def test_ensure_schema_ecf_fails_when_query_returns_no_row(connected_db: DatabaseProbe) -> None:
+    conn = cast(MagicMock, connected_db.conn)
+    conn.cursor.return_value.__enter__.return_value.fetchone.return_value = None
+    with pytest.raises(RuntimeError, match="Schema query returned no row"):
+        connected_db.ensure_schema(include_ecf=True)
+    conn.rollback.assert_called_once()
+
+
+def test_ecf_schema_sql_matches_initial_sql() -> None:
+    """Scoped ECF DDL must stay verbatim-identical to the ECF statements in initial.sql."""
+    initial_sql = (Path(__file__).resolve().parent.parent / "initial.sql").read_text(encoding="utf-8")
+    for statement in (part.strip() for part in ECF_SCHEMA_SQL.strip().split(";") if part.strip()):
+        assert f"{statement};" in initial_sql

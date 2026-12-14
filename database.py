@@ -11,6 +11,26 @@ from psycopg2.extensions import connection, cursor
 
 logger = logging.getLogger(__name__)
 
+# Scoped DDL for upgrading an already bootstrapped cadastral database when
+# --ecf runs, without replaying CREATE INDEX IF NOT EXISTS on cadastral tables
+# (which requires table ownership in PostgreSQL). Kept in sync with initial.sql.
+ECF_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS regimes_tributarios (
+    ano INTEGER NOT NULL,
+    cnpj VARCHAR(14) NOT NULL,
+    cnpj_basico VARCHAR(8) NOT NULL,
+    cnpj_da_scp VARCHAR(14) NOT NULL,
+    forma_de_tributacao TEXT NOT NULL,
+    quantidade_de_escrituracoes INTEGER NOT NULL,
+    data_criacao TIMESTAMP DEFAULT NOW() NOT NULL,
+    data_atualizacao TIMESTAMP DEFAULT NOW() NOT NULL,
+    PRIMARY KEY (ano, cnpj, cnpj_da_scp, forma_de_tributacao)
+);
+
+CREATE INDEX IF NOT EXISTS idx_regimes_tributarios_cnpj_basico ON regimes_tributarios(cnpj_basico);
+CREATE INDEX IF NOT EXISTS idx_regimes_tributarios_ano ON regimes_tributarios(ano);
+"""
+
 
 class Database:
     """PostgreSQL database handler with temp table upsert."""
@@ -50,30 +70,40 @@ class Database:
             self.conn.close()
             self.conn = None
 
-    def ensure_schema(self):
-        """Apply initial.sql if processed_files or regimes_tributarios is absent.
+    def ensure_schema(self, *, include_ecf: bool = False) -> None:
+        """Bootstrap missing schema objects without replaying cadastral DDL.
 
-        Lets the published Docker image target a fresh managed Postgres
-        (Railway, RDS, etc.) and upgrades existing cadastral databases without
-        touching existing tables.
+        On a fresh database (no ``processed_files`` table), applies all of
+        ``initial.sql``. On an already bootstrapped database, monthly runs
+        return immediately; ``--ecf`` runs (``include_ecf=True``) create only
+        the ``regimes_tributarios`` table and its indexes when absent so a
+        loader role that does not own cadastral tables is never blocked by
+        replaying ``CREATE INDEX IF NOT EXISTS`` on cadastral tables.
         """
         conn = self.connect()
         try:
             with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT CASE
-                        WHEN to_regclass('processed_files') IS NOT NULL
-                         AND to_regclass('regimes_tributarios') IS NOT NULL
-                        THEN to_regclass('processed_files')
-                    END
-                    """
-                )
-                row = cur.fetchone()
-                if row is None:
-                    raise RuntimeError("Schema query returned no row")
-                if row[0] is not None:
-                    return
+                if include_ecf:
+                    cur.execute("SELECT to_regclass('processed_files'), to_regclass('regimes_tributarios')")
+                    row = cur.fetchone()
+                    if row is None:
+                        raise RuntimeError("Schema query returned no row")
+                    has_processed = row[0] is not None
+                    has_ecf = row[1] is not None
+                    if has_processed and has_ecf:
+                        return
+                    if has_processed:
+                        cur.execute(ECF_SCHEMA_SQL)
+                        conn.commit()
+                        logger.info("Applied ECF schema (regimes_tributarios)")
+                        return
+                else:
+                    cur.execute("SELECT to_regclass('processed_files')")
+                    row = cur.fetchone()
+                    if row is None:
+                        raise RuntimeError("Schema query returned no row")
+                    if row[0] is not None:
+                        return
 
                 sql_path = Path(__file__).parent / "initial.sql"
                 cur.execute(sql_path.read_text())

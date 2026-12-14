@@ -315,3 +315,19 @@ def test_failed_manifest_replace_preserves_previous_and_can_retry(tmp_path: Path
     assert json.loads((tmp_path / "manifest.json").read_text()) == previous
     result = writer.write_manifest(source_month="2026-08")
     assert json.loads((tmp_path / "manifest.json").read_text()) == result
+
+
+def test_custom_manifest_filename_preserves_monthly_manifest(tmp_path: Path) -> None:
+    monthly = ParquetWriter(tmp_path, source_month="2024-11")
+    monthly.write_batch(pl.DataFrame({"codigo": ["01"]}), "cnaes")
+    monthly.close()
+    monthly_manifest = monthly.write_manifest(source_month="2024-11")
+
+    ecf = ParquetWriter(tmp_path, source_month="regimes-tributarios@abc123")
+    ecf.write_batch(pl.DataFrame({"ano": ["2024"]}), "regimes_tributarios")
+    ecf.close()
+    ecf_manifest = ecf.write_manifest(source_month="regimes-tributarios@abc123", filename="manifest-ecf.json")
+
+    assert json.loads((tmp_path / "manifest.json").read_text()) == monthly_manifest
+    assert json.loads((tmp_path / "manifest-ecf.json").read_text()) == ecf_manifest
+    assert ecf.table_provenance("regimes_tributarios")["cnpj.sourceMonth"] == "regimes-tributarios@abc123"

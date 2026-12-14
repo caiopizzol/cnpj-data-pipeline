@@ -142,6 +142,17 @@ class ParquetWriter:
         self.stats[table_name].file = path.name
         return path
 
+    def table_provenance(self, table_name: str) -> dict[str, str]:
+        """Read stored ``cnpj.*`` provenance metadata from an existing Parquet table."""
+        path = self.output_dir / f"{table_name}.parquet"
+        with pq.ParquetFile(path) as existing:
+            metadata = existing.metadata.metadata or {}
+        return {
+            key: metadata[key.encode()].decode("utf-8", errors="replace")
+            for key in self.provenance
+            if key.encode() in metadata
+        }
+
     def include_existing_table(self, table_name: str) -> None:
         """Include a resumed table in the manifest, validating its Parquet footer."""
         path = self.output_dir / f"{table_name}.parquet"
@@ -174,14 +185,17 @@ class ParquetWriter:
         for table_name in list(self._writers.keys()):
             self.flush_table(table_name)
 
-    def write_manifest(self, source_month: str | None = None) -> Manifest:
-        """Write manifest.json with export metadata.
+    def write_manifest(self, source_month: str | None = None, filename: str = "manifest.json") -> Manifest:
+        """Write a manifest JSON file with export metadata.
 
         Args:
-            source_month: The Receita Federal directory the data came from
-                (e.g. "2024-11"). Recorded in the manifest so downstream
-                consumers can detect when a new month landed without
+            source_month: The Receita Federal directory or versioned dataset
+                identifier the data came from (e.g. "2024-11"). Recorded in
+                the manifest so downstream consumers can detect updates without
                 cross-referencing the original ZIP listing.
+            filename: Manifest filename inside ``output_dir``. Monthly exports
+                use ``manifest.json``; ECF exports use an isolated filename so
+                they do not overwrite the monthly manifest.
         """
         manifest: Manifest = {
             "exportedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -203,7 +217,7 @@ class ParquetWriter:
                 "file": stats.file,
             }
 
-        manifest_path = self.output_dir / "manifest.json"
+        manifest_path = self.output_dir / filename
         temporary_path = manifest_path.with_suffix(".json.tmp")
         try:
             temporary_path.write_text(json.dumps(manifest, indent=2))

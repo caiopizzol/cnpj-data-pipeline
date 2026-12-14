@@ -22,7 +22,9 @@ from downloader import (
     Downloader,
     DownloadIncompleteError,
     DownloadStalledError,
+    RemoteFile,
 )
+from processor import process_file
 
 
 def _webdav_xml(entries: list[str]) -> bytes:
@@ -1881,3 +1883,211 @@ class TestEcfRootDownload:
             pytest.raises(ValueError, match=r"^No recognized source files in empty\.zip$"),
         ):
             ecf_downloader.download_file("", "empty.zip")
+
+    def test_get_directory_file_metadata_parses_etag_last_modified_and_size(self, config: Config) -> None:
+        ecf_downloader = Downloader(config, share_token=config.ecf_share_token)
+        xml = (
+            b'<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">'
+            b"<d:response><d:href>/public.php/webdav/entidades-imunes-e-isentas.zip</d:href>"
+            b"<d:propstat><d:prop>"
+            b'<d:getetag>"2ced98cf53ced66897c6490c50a46d55"</d:getetag>'
+            b"<d:getlastmodified>Tue, 08 Dec 2026 11:42:23 GMT</d:getlastmodified>"
+            b"<d:getcontentlength>87901136</d:getcontentlength>"
+            b"</d:prop></d:propstat></d:response>"
+            b"<d:response><d:href>/public.php/webdav/entidades-lucro-real.zip</d:href>"
+            b"<d:propstat><d:prop>"
+            b'<d:getetag>W/"weak-etag-1"</d:getetag>'
+            b"</d:prop></d:propstat></d:response>"
+            b"<d:response><d:href>/public.php/webdav/entidades-lucro-arbitrado.zip</d:href>"
+            b"<d:propstat><d:prop>"
+            b"<d:getlastmodified>Fri, 13 Mar 2026 19:05:44 GMT</d:getlastmodified>"
+            b"<d:getcontentlength>66389</d:getcontentlength>"
+            b"</d:prop></d:propstat></d:response>"
+            b"</d:multistatus>"
+        )
+        with patch("requests.request") as mock_req:
+            mock_req.return_value = MagicMock(content=xml, status_code=207)
+            mock_req.return_value.raise_for_status = MagicMock()
+
+            metadata = ecf_downloader.get_directory_file_metadata("")
+
+        assert metadata == [
+            RemoteFile(
+                name="entidades-imunes-e-isentas.zip",
+                etag='"2ced98cf53ced66897c6490c50a46d55"',
+                last_modified="Tue, 08 Dec 2026 11:42:23 GMT",
+                size=87901136,
+            ),
+            RemoteFile(name="entidades-lucro-real.zip", etag='W/"weak-etag-1"'),
+            RemoteFile(
+                name="entidades-lucro-arbitrado.zip",
+                last_modified="Fri, 13 Mar 2026 19:05:44 GMT",
+                size=66389,
+            ),
+        ]
+        assert metadata[0].version_token == "2ced98cf53ced66897c6490c50a46d55"
+        assert metadata[1].version_token == "weak-etag-1"
+        assert metadata[2].version_token == "Fri, 13 Mar 2026 19:05:44 GMT|66389"
+        assert RemoteFile(name="plain.zip").version_token == ""
+
+    def test_root_download_extracts_and_parses_current_imunes_e_isentas_layout(self, config: Config) -> None:
+        """Exercise root download, extraction, and parsing together for the Dec 2026 pipe layout."""
+        ecf_downloader = DownloadProbe(config, share_token=config.ecf_share_token)
+        header = (
+            "cnpj|razao_social|cod_scp|dt_ini|dt_fin|forma_trib|"
+            "cod_tipo_entidade|tipo_entidade|sit_especial|cnae|cod_nat|f0000_ano\n"
+        )
+
+        def fake_download_once(url: str, filename: str, zip_path: Path, part_path: Path) -> None:
+            with zipfile.ZipFile(zip_path, "w") as z:
+                z.writestr(
+                    "imunes-e-isentas-2019-2020.csv",
+                    header
+                    + "20.314.256/0001-80|IGREJA TESTE|0|01/01/2020|30/06/2020|IMUNE DE IRPJ|"
+                    + "4|ASSOCIACAO CIVIL|CISAO PARCIAL|9491000|3220|2020\n"
+                    + "20.314.256/0001-80|IGREJA TESTE|0|01/07/2020|31/12/2020|IMUNE DE IRPJ|"
+                    + "4|ASSOCIACAO CIVIL|NORMAL|9491000|3220|2020\n",
+                )
+                z.writestr(
+                    "imunes-e-isentas-2025.csv",
+                    header
+                    + "33.468.736/0001-48|ESCOLA TESTE|0|01/01/2025|31/12/2025|ISENTO DO IRPJ|"
+                    + "2|EDUCACIONAL|NORMAL|8550301|3999|2025\n",
+                )
+
+        with patch.object(ecf_downloader, "_download_zip_once", side_effect=fake_download_once):
+            extracted = ecf_downloader.download_file("", "entidades-imunes-e-isentas.zip")
+
+        assert [p.name for p in extracted] == ["imunes-e-isentas-2019-2020.csv", "imunes-e-isentas-2025.csv"]
+        parsed_rows: list[tuple[int, str, str, str, int]] = []
+        for path in extracted:
+            for batch, table, _cols in process_file(path, typed=True):
+                assert table == "regimes_tributarios"
+                for row in batch.iter_rows(named=True):
+                    parsed_rows.append(
+                        (
+                            row["ano"],
+                            row["cnpj"],
+                            row["cnpj_da_scp"],
+                            row["forma_de_tributacao"],
+                            row["quantidade_de_escrituracoes"],
+                        )
+                    )
+        assert parsed_rows == [
+            (2020, "20314256000180", "0", "IMUNE DE IRPJ", 2),
+            (2025, "33468736000148", "0", "ISENTO DO IRPJ", 1),
+        ]
+
+    def test_keep_files_redownloads_when_remote_etag_changes_or_forced(self, config: Config, tmp_path: Path) -> None:
+        config.keep_files = True
+        calls = 0
+
+        def propfind_xml(etag: str) -> bytes:
+            return (
+                '<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">'
+                "<d:response><d:href>/public.php/webdav/entidades-lucro-real.zip</d:href>"
+                f'<d:propstat><d:prop><d:getetag>"{etag}"</d:getetag></d:prop></d:propstat>'
+                "</d:response></d:multistatus>"
+            ).encode()
+
+        def fake_download_once(url: str, filename: str, zip_path: Path, part_path: Path) -> None:
+            nonlocal calls
+            calls += 1
+            with zipfile.ZipFile(zip_path, "w") as z:
+                z.writestr(
+                    "Lucro Real.csv",
+                    f"ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n"
+                    f"2024,00.000.00{calls}/0001-00,0,LUCRO REAL,{calls}\n",
+                )
+
+        # 1. Initial download caches ZIP + version sidecar
+        dl1 = DownloadProbe(config, share_token=config.ecf_share_token)
+        with (
+            patch("requests.request", return_value=MagicMock(content=propfind_xml("etag-v1"), status_code=207)),
+            patch.object(dl1, "_download_zip_once", side_effect=fake_download_once),
+        ):
+            dl1.get_directory_file_metadata("")
+            dl1.download_file("", "entidades-lucro-real.zip")
+        assert calls == 1
+
+        # 2. Same ETag reuses cached ZIP
+        dl2 = DownloadProbe(config, share_token=config.ecf_share_token)
+        with (
+            patch("requests.request", return_value=MagicMock(content=propfind_xml("etag-v1"), status_code=207)),
+            patch.object(dl2, "_download_zip_once", side_effect=fake_download_once),
+        ):
+            dl2.get_directory_file_metadata("")
+            dl2.download_file("", "entidades-lucro-real.zip")
+        assert calls == 1
+
+        # 3. Changed ETag invalidates cache and downloads new archive
+        dl3 = DownloadProbe(config, share_token=config.ecf_share_token)
+        with (
+            patch("requests.request", return_value=MagicMock(content=propfind_xml("etag-v2"), status_code=207)),
+            patch.object(dl3, "_download_zip_once", side_effect=fake_download_once),
+        ):
+            dl3.get_directory_file_metadata("")
+            dl3.download_file("", "entidades-lucro-real.zip")
+        assert calls == 2
+
+        # 4. force_download=True bypasses valid cache even when ETag matches
+        dl4 = DownloadProbe(config, share_token=config.ecf_share_token, force_download=True)
+        with (
+            patch("requests.request", return_value=MagicMock(content=propfind_xml("etag-v2"), status_code=207)),
+            patch.object(dl4, "_download_zip_once", side_effect=fake_download_once),
+        ):
+            dl4.get_directory_file_metadata("")
+            dl4.download_file("", "entidades-lucro-real.zip")
+        assert calls == 3
+
+    def test_partial_download_is_discarded_when_remote_etag_changes(self, config: Config, tmp_path: Path) -> None:
+        """A leftover .part from an older ETag must not be resumed against a newer in-place archive."""
+        config.keep_files = False
+        part_path = tmp_path / "entidades-lucro-real.zip.root.part"
+        part_version = tmp_path / "entidades-lucro-real.zip.root.part.version"
+        part_path.write_bytes(b"stale partial bytes from v1")
+        part_version.write_text("etag-v1", encoding="utf-8")
+
+        def propfind_xml(etag: str) -> bytes:
+            return (
+                '<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">'
+                "<d:response><d:href>/public.php/webdav/entidades-lucro-real.zip</d:href>"
+                f'<d:propstat><d:prop><d:getetag>"{etag}"</d:getetag></d:prop></d:propstat>'
+                "</d:response></d:multistatus>"
+            ).encode()
+
+        saw_existing_partial: list[bool] = []
+
+        def fake_download_once(url: str, filename: str, zip_path: Path, p_path: Path) -> None:
+            saw_existing_partial.append(p_path.exists())
+            with zipfile.ZipFile(zip_path, "w") as z:
+                z.writestr(
+                    "Lucro Real.csv",
+                    "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n"
+                    "2024,00.000.001/0001-00,0,LUCRO REAL,1\n",
+                )
+
+        # Same ETag preserves partial for resume
+        dl_same = DownloadProbe(config, share_token=config.ecf_share_token)
+        with (
+            patch("requests.request", return_value=MagicMock(content=propfind_xml("etag-v1"), status_code=207)),
+            patch.object(dl_same, "_download_zip_once", side_effect=fake_download_once),
+        ):
+            dl_same.get_directory_file_metadata("")
+            dl_same.download_file("", "entidades-lucro-real.zip")
+        assert saw_existing_partial == [True]
+        assert not part_version.exists()
+
+        # Changed ETag discards stale partial before starting download
+        part_path.write_bytes(b"stale partial bytes from v1")
+        part_version.write_text("etag-v1", encoding="utf-8")
+        saw_existing_partial.clear()
+        dl_new = DownloadProbe(config, share_token=config.ecf_share_token)
+        with (
+            patch("requests.request", return_value=MagicMock(content=propfind_xml("etag-v2"), status_code=207)),
+            patch.object(dl_new, "_download_zip_once", side_effect=fake_download_once),
+        ):
+            dl_new.get_directory_file_metadata("")
+            dl_new.download_file("", "entidades-lucro-real.zip")
+        assert saw_existing_partial == [False]
+        assert not part_version.exists()
