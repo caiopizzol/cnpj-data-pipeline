@@ -23,7 +23,7 @@ PROCESSING_ORDER = [
     "ESTABELE.csv",
     "SOCIOCSV.csv",
     "SIMPLESCSV.csv",
-    "Lucro Real.csv",
+    "REGIMETRIBUTARIOCSV.csv",
     "imunes-e-isentas-2025.csv",
 ]
 

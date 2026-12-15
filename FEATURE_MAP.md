@@ -38,7 +38,7 @@ db = Database(os.environ['DATABASE_URL'])
 db.ensure_schema()
 for name in ('CNAECSV.csv', 'MOTICSV.csv', 'MUNICCSV.csv', 'NATJUCSV.csv',
              'PAISCSV.csv', 'QUALSCSV.csv', 'EMPRECSV.csv', 'ESTABELE.csv',
-             'SOCIOCSV.csv', 'SIMPLESCSV.csv', 'Lucro Real.csv',
+             'SOCIOCSV.csv', 'SIMPLESCSV.csv', 'REGIMETRIBUTARIOCSV.csv',
              'imunes-e-isentas-2025.csv'):
     for batch, table, columns in process_file(Path('tests/fixtures') / name):
         db.bulk_upsert(batch, table, columns)
