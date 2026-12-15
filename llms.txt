@@ -44,9 +44,10 @@ Parquet export does not need a database. Sem necessidade de PostgreSQL.
 
 ```bash
 OUTPUT_FORMAT=parquet PARQUET_OUTPUT_DIR=./parquet just run
+OUTPUT_FORMAT=parquet PARQUET_OUTPUT_DIR=./parquet just run --ecf
 ```
 
-Use `PARQUET_TYPED_OUTPUT=true` when datas e numéricos should be written with typed Parquet values.
+Use `PARQUET_TYPED_OUTPUT=true` when datas e numéricos should be written with typed Parquet values. `--ecf` exports `regimes_tributarios.parquet` with an isolated `manifest-ecf.json` so monthly `manifest.json` stays intact.
 
 ## PostgreSQL configuration
 
@@ -82,7 +83,7 @@ LOADING_STRATEGY=replace
 
 Receita Federal CNPJ files are ISO-8859-1, use Separador `;`, use `0 ou 00000000` for null dates, and update Mensal.
 
-Main tables: empresas, estabelecimentos, socios, dados_simples.
+Main tables: empresas, estabelecimentos, socios, dados_simples, regimes_tributarios (loaded separately via `--ecf`).
 
 Important socios rule: use `socios.socio_id` as the stable key. It is a UUID determinístico. CPF mascarado is not unique and must not be treated as a complete CPF.
 
@@ -104,6 +105,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/estabelecimentos_cle
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/socios_quality_flags.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/socios_clean.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/socios_detalhe.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/regimes_tributarios_detalhe.sql
 ```
 
 Quality and clean recipes include data_quality_flags, estabelecimentos_clean, socios_quality_flags, socios_clean. socios_detalhe is the per-sócio denormalization with descriptions (the sócio-grain empresa_detalhe).

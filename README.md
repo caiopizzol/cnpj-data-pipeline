@@ -99,6 +99,9 @@ just run                          # Processar mês mais recente
 just run --list                   # Listar meses disponíveis
 just run --month 2024-11          # Processar mês específico
 just run --month 2024-11 --force  # Reprocessar mês no PostgreSQL
+just run --ecf                    # Processar Regimes Tributários (ECF)
+just run --ecf --list             # Listar arquivos de ECF disponíveis
+just run --ecf --force            # Reprocessar ECF (PostgreSQL ou Parquet)
 ```
 
 ### Atualizações recorrentes
@@ -204,6 +207,8 @@ parquet/
   manifest.json
 ```
 
+Com `--ecf`, exporta `regimes_tributarios.parquet` e um manifesto separado (`manifest-ecf.json`), preservando o `manifest.json` da carga mensal.
+
 Consulte com DuckDB:
 ```sql
 SELECT * FROM 'parquet/empresas.parquet' WHERE cnpj_basico = '00000000';
@@ -219,7 +224,8 @@ SELECT COUNT(*) FROM 'parquet/estabelecimentos.parquet' WHERE uf = 'SP';
 ```
 EMPRESAS (1) ─── (N) ESTABELECIMENTOS
          ├─── (N) SOCIOS
-         └─── (1) DADOS_SIMPLES
+         ├─── (1) DADOS_SIMPLES
+         └─── (N) REGIMES_TRIBUTARIOS  (via --ecf)
 ```
 
 > [!IMPORTANT]
@@ -248,7 +254,7 @@ O conjunto de dados CNPJ no Portal de Dados Abertos contém três recursos:
 |---------|-----------|--------|
 | Dicionário de dados | Layout e metadados dos arquivos | Referência |
 | **Inscrições no CNPJ** | Dados cadastrais de empresas, estabelecimentos, sócios e Simples Nacional | **Processado por este pipeline** |
-| Regimes Tributários | Forma de tributação (ECF): Lucro Real, Presumido, Arbitrado, Imunes/Isentas | Ainda não suportado |
+| **Regimes Tributários** | Forma de tributação (ECF): Lucro Real, Presumido, Arbitrado, Imunes/Isentas | **Processado via `--ecf`** |
 
 A Coordenação-Geral de Gestão de Cadastros e Benefícios Fiscais (Cocad) classifica estes dados como **dados públicos, de livre acesso a qualquer interessado** (NT 47/2024, item 10). CPFs de sócios são mascarados conforme art. 198 da [Lei 5.172/1966](https://www.planalto.gov.br/ccivil_03/leis/l5172compilado.htm) (CTN).
 

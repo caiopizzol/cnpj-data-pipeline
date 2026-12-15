@@ -38,7 +38,8 @@ db = Database(os.environ['DATABASE_URL'])
 db.ensure_schema()
 for name in ('CNAECSV.csv', 'MOTICSV.csv', 'MUNICCSV.csv', 'NATJUCSV.csv',
              'PAISCSV.csv', 'QUALSCSV.csv', 'EMPRECSV.csv', 'ESTABELE.csv',
-             'SOCIOCSV.csv', 'SIMPLESCSV.csv'):
+             'SOCIOCSV.csv', 'SIMPLESCSV.csv', 'Lucro Real.csv',
+             'imunes-e-isentas-2025.csv'):
     for batch, table, columns in process_file(Path('tests/fixtures') / name):
         db.bulk_upsert(batch, table, columns)
 db.disconnect()
@@ -344,3 +345,30 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT uf, total FROM empresas_busca
 
 Referências: `empresas_busca_nome_counts`; colunas `kind, uf, total`. Código: [receita](recipes/postgres/empresas_busca_nome_counts.sql).
 Teste: `TestRecipeEmpresasBuscaNomeCounts`. A receita assume um código de município por par UF/nome, mas não confere isso na fonte.
+
+## Carregar Regimes Tributários (ECF)
+
+**CLI · partial.** Usa o compartilhamento WebDAV separado de ECF (`ECF_SHARE_TOKEN`). Funciona em PostgreSQL (`upsert` ou `replace`) e em Parquet (gravando `regimes_tributarios.parquet` e `manifest-ecf.json`, sem alterar o `manifest.json` mensal).
+
+```bash
+uv run --frozen python main.py --ecf --list
+OUTPUT_FORMAT=postgres uv run --frozen python main.py --ecf
+OUTPUT_FORMAT=parquet PARQUET_OUTPUT_DIR=./parquet uv run --frozen python main.py --ecf
+uv run --frozen python main.py --ecf --force
+```
+
+Referências: `--ecf`, `--list`, `--force`, `ECF_SHARE_TOKEN`, `manifest-ecf.json`. Código: [main.py](main.py), [downloader.py](downloader.py), [processor.py](processor.py), [database.py](database.py), [parquet_writer.py](parquet_writer.py).
+Base completa não carregada neste guia. Testes: [test_main.py](tests/test_main.py) `TestEcfMode` (incluindo servidor WebDAV local com refresh por ETag e preservação do `manifest.json` mensal), [test_downloader.py](tests/test_downloader.py) `TestEcfRootDownload`, [test_processor.py](tests/test_processor.py) (formatos de 5 colunas `,` e 12 colunas `|`) e [test_database.py](tests/test_database.py). `--ecf` não pode ser combinado com `--month`.
+
+## Detalhes por regime tributário (ECF)
+
+**SQL · partial.** Cruza `regimes_tributarios` com `empresas`, `naturezas_juridicas`, `portes_empresa` e `dados_simples` via `cnpj_basico`, mantendo o grão `(ano, cnpj, cnpj_da_scp, forma_de_tributacao)`.
+
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/reference_domain_labels.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/regimes_tributarios_detalhe.sql
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT * FROM regimes_tributarios_detalhe LIMIT 1;"
+```
+
+Referências: `regimes_tributarios_detalhe`; colunas `ano, cnpj, cnpj_basico, cnpj_da_scp, forma_de_tributacao, quantidade_de_escrituracoes`. Código: [receita](recipes/postgres/regimes_tributarios_detalhe.sql).
+Teste: `TestRecipeRegimesTributariosDetalhe`.

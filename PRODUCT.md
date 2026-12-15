@@ -2,7 +2,7 @@
 
 Baixa os dados mensais do CNPJ da Receita Federal e prepara tabelas PostgreSQL ou arquivos Parquet para consultas, análises e ML. É a parte de preparação de dados do cnpj.chat.
 
-Inclui empresas, estabelecimentos, sócios, Simples/MEI e tabelas de referência. O conjunto separado de Regimes Tributários ainda não é suportado. Veja como usar no [README](README.md).
+Inclui empresas, estabelecimentos, sócios, Simples/MEI, tabelas de referência e Regimes Tributários (ECF: Lucro Real, Presumido, Arbitrado e Imunes/Isentas via `--ecf`; Renúncias IRPJ/CSLL ainda não são processadas). Veja como usar no [README](README.md).
 
 ## O que fica aqui
 
@@ -24,6 +24,7 @@ Execute com `cnpj-pipeline`, `python main.py`, `just run` ou Docker.
 | Ajusta os registros, gera IDs de sócios e detecta mudanças no número de colunas | Automático nas duas saídas | [processor.py](processor.py) | [Processamento](tests/test_processor.py): ajustes, IDs e layout |
 | Carrega PostgreSQL e registra arquivos concluídos por mês | `OUTPUT_FORMAT=postgres`, `LOADING_STRATEGY=upsert` ou `replace`; `--force` para reprocessar | [database.py](database.py), [initial.sql](initial.sql), [main.py](main.py) | [Integração](tests/integration): `TestFullPipeline`, recarga e chaves repetidas entre lotes; [controle de arquivos](tests/test_database.py) |
 | Exporta um Parquet por tabela, com ZSTD e manifesto de origem e versões | `OUTPUT_FORMAT=parquet`; tipos opcionais com `PARQUET_TYPED_OUTPUT` | [parquet_writer.py](parquet_writer.py), [processor.py](processor.py), [main.py](main.py) | [Exportação](tests/test_parquet_writer.py): arquivos e metadados; [tipos](tests/test_processor.py) |
+| Baixa e carrega Regimes Tributários (ECF) separadamente, com detecção de atualização por metadados WebDAV e manifesto Parquet isolado (`manifest-ecf.json`) | `--ecf`, `--ecf --list`, `--ecf --force` | [main.py](main.py), [downloader.py](downloader.py), [processor.py](processor.py), [database.py](database.py), [parquet_writer.py](parquet_writer.py) | [ECF CLI](tests/test_main.py): `TestEcfMode`; [WebDAV raiz](tests/test_downloader.py): `TestEcfRootDownload`; [parser](tests/test_processor.py) |
 | Mede problemas de qualidade no PostgreSQL | `just data-quality-report` | [data_quality_report.py](scripts/data_quality_report.py) | [Relatório](tests/test_data_quality_report.py): dígitos verificadores e amostragem; [medições no banco](tests/integration): `TestDataQualityReportMeasurements` |
 | Cria tabelas derivadas que você escolher | Rode as receitas SQL manualmente | [recipes/postgres](recipes/postgres) | [Integração](tests/integration): `TestRecipe*`, contagens, valores, preservação de campos e reexecução |
 
