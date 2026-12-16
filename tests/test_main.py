@@ -1247,10 +1247,12 @@ def test_parquet_resume_rejects_unreadable_file(cfg: Config) -> None:
 
 
 @pytest.mark.parametrize("workers", [1, 2])
-def test_empty_postgres_source_is_not_marked(workers: int, cfg: Config, tmp_path: Path) -> None:
+@pytest.mark.parametrize("empty_archive", [False, True])
+def test_empty_postgres_source_is_not_marked(workers: int, empty_archive: bool, cfg: Config, tmp_path: Path) -> None:
     cfg = replace(cfg, process_workers=workers)
     source = tmp_path / "CNAECSV.csv"
     source.write_text("")
+    paths = [] if empty_archive else [source]
     with (
         patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False)),
         patch("main.Downloader", spec_set=True) as dl_cls,
@@ -1259,8 +1261,8 @@ def test_empty_postgres_source_is_not_marked(workers: int, cfg: Config, tmp_path
         dl = mock_member(dl_cls, "return_value")
         mock_member(dl, "get_latest_directory").return_value = "2024-01"
         mock_member(dl, "get_directory_files").return_value = ["Cnaes.zip"]
-        mock_member(dl, "download_file").return_value = [source]
-        mock_member(dl, "download_archives").return_value = downloads([([source], "Cnaes.zip")])
+        mock_member(dl, "download_file").return_value = paths
+        mock_member(dl, "download_archives").return_value = downloads([(paths, "Cnaes.zip")])
         db = mock_member(db_cls, "return_value")
         mock_member(db, "get_processed_files").return_value = []
         with pytest.raises(SystemExit) as error:

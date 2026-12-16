@@ -113,6 +113,8 @@ def test_ecf_publishes_only_complete_snapshots(
                 rows += "2023,00000005000100,0,LUCRO REAL,2\n"
             if index == 3 and release == "empty":
                 rows = ""
+            if index == 3 and release == "empty-archive":
+                return []
             if index == 3 and release == "broken":
                 raise ValueError("last archive is corrupt")
             path.write_text("ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n" + rows)
@@ -150,7 +152,7 @@ def test_ecf_publishes_only_complete_snapshots(
     ):
         main(cfg)
         downloads.assert_not_called()
-    for invalid in ["conflict", "broken", "empty"]:
+    for invalid in ["conflict", "broken", "empty", "empty-archive"]:
         with pytest.raises(SystemExit) as error:
             load(invalid)
         assert error.value.code == 1
