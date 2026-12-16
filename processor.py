@@ -12,14 +12,10 @@ from typing import Literal
 
 import polars as pl
 
-from file_types import COLUMNS, ECF_DETAILED_COLUMNS, FILE_MAPPINGS, OUTPUT_COLUMNS
+from file_types import COLUMNS, DATE_COLUMNS, ECF_DETAILED_COLUMNS, FILE_MAPPINGS, NUMERIC_COLUMNS, OUTPUT_COLUMNS
 from file_types import get_file_type as get_file_type
 
 logger = logging.getLogger(__name__)
-
-
-def _output_columns(file_type: str) -> list[str]:
-    return OUTPUT_COLUMNS.get(file_type, COLUMNS[file_type])
 
 
 _HEADER_UTF8_FILE_TYPES = {"REGIMETRIBUTARIOCSV"}
@@ -142,7 +138,7 @@ def process_file(
 
     table_name = FILE_MAPPINGS[file_type]
     input_columns = COLUMNS[file_type]
-    output_columns = _output_columns(file_type)
+    output_columns = OUTPUT_COLUMNS[file_type]
     has_header = file_type in _HEADER_UTF8_FILE_TYPES
     separator = _csv_separator(file_type)
 
@@ -203,7 +199,7 @@ def _process_detailed_ecf_file(
     """
     file_type = "REGIMETRIBUTARIOCSV"
     table_name = FILE_MAPPINGS[file_type]
-    output_columns = _output_columns(file_type)
+    output_columns = OUTPUT_COLUMNS[file_type]
 
     df = pl.read_csv(
         utf8_file,
@@ -258,8 +254,8 @@ def transform(df: pl.DataFrame, file_type: str) -> pl.DataFrame:
             pl.when(is_negative).then(None).otherwise(pl.col("capital_social")).alias("capital_social")
         )
 
-    if file_type in _DATE_COLS:
-        for col in _DATE_COLS[file_type]:
+    if file_type in DATE_COLUMNS:
+        for col in DATE_COLUMNS[file_type]:
             if col in df.columns:
                 df = df.with_columns(
                     pl.when((pl.col(col) == "0") | (pl.col(col) == "00000000") | (pl.col(col).is_null()))
@@ -365,17 +361,6 @@ def _add_socio_id(df: pl.DataFrame) -> pl.DataFrame:
     return df.select(OUTPUT_COLUMNS["SOCIOCSV"])
 
 
-_DATE_COLS: dict[str, list[str]] = {
-    "ESTABELE": ["data_situacao_cadastral", "data_inicio_atividade", "data_situacao_especial"],
-    "SIMPLESCSV": [
-        "data_opcao_pelo_simples",
-        "data_exclusao_do_simples",
-        "data_opcao_pelo_mei",
-        "data_exclusao_do_mei",
-    ],
-    "SOCIOCSV": ["data_entrada_sociedade"],
-}
-
 _FUTURE_DATE_COLS = {"data_exclusao_do_simples", "data_exclusao_do_mei"}
 
 _VALID_UFS = {
@@ -461,9 +446,9 @@ def validate(df: pl.DataFrame, file_type: str) -> pl.DataFrame:
         if count > 0:
             logger.warning(f"uf: {count} invalid values (not a valid UF code)")
 
-    if file_type in _DATE_COLS:
+    if file_type in DATE_COLUMNS:
         today = datetime.now().strftime("%Y%m%d")
-        for col in _DATE_COLS[file_type]:
+        for col in DATE_COLUMNS[file_type]:
             if col not in df.columns:
                 continue
             parsed = pl.col(col).str.to_date("%Y%m%d", strict=False)
@@ -501,8 +486,8 @@ def apply_typed_casts(df: pl.DataFrame, file_type: str) -> pl.DataFrame:
     Cast such columns directly to pl.Date so the on-disk Parquet schema
     stays stable across batches.
     """
-    if file_type in _DATE_COLS:
-        for col in _DATE_COLS[file_type]:
+    if file_type in DATE_COLUMNS:
+        for col in DATE_COLUMNS[file_type]:
             if col not in df.columns:
                 continue
             col_dtype = df[col].dtype
@@ -511,15 +496,9 @@ def apply_typed_casts(df: pl.DataFrame, file_type: str) -> pl.DataFrame:
             elif col_dtype == pl.Null:
                 df = df.with_columns(pl.col(col).cast(pl.Date))
 
-    if file_type == "EMPRECSV" and "capital_social" in df.columns:
-        df = df.with_columns(pl.col("capital_social").cast(pl.Float64, strict=False))
-
-    if file_type == "ESTABELE" and "identificador_matriz_filial" in df.columns:
-        df = df.with_columns(pl.col("identificador_matriz_filial").cast(pl.Int32, strict=False))
-
-    if file_type == "REGIMETRIBUTARIOCSV":
-        for col in ("ano", "quantidade_de_escrituracoes"):
-            if col in df.columns:
-                df = df.with_columns(pl.col(col).cast(pl.Int32, strict=False))
+    for col, kind in NUMERIC_COLUMNS.get(file_type, {}).items():
+        if col in df.columns:
+            dtype = pl.Float64 if kind == "float" else pl.Int32
+            df = df.with_columns(pl.col(col).cast(dtype, strict=False))
 
     return df
