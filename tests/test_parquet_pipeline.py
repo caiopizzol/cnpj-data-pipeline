@@ -175,6 +175,8 @@ def test_new_shard_refreshes_only_its_table(
     from downloader import RemoteFile
 
     url, failure, downloads = source_server
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
     monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--month", "2024-01"])
     output = tmp_path / "output"
     cfg = Config(
@@ -220,9 +222,16 @@ def test_new_shard_refreshes_only_its_table(
         main(cfg)
         assert downloads == []
 
-    with patch("main.Downloader.get_directory_files", return_value=["Cnaes.zip", "Empresas0.zip"]):
-        with pytest.raises(SystemExit) as error:
+    previous = path.read_bytes(), manifest.read_bytes()
+    for listing in (
+        ["Cnaes.zip", "Empresas0.zip"],
+        ["Cnaes.zip"],
+        ["Cnaes.zip", "Empresas0.zip", "Empresas1.zip", "Empresas0.zip"],
+        [],
+        ["unknown.zip"],
+    ):
+        with patch("main.Downloader.get_directory_files", return_value=listing), pytest.raises(SystemExit) as error:
             main(cfg)
         assert error.value.code == 1
-    assert downloads == []
-    assert pl.read_parquet(path).height == 2
+        assert downloads == []
+        assert (path.read_bytes(), manifest.read_bytes()) == previous

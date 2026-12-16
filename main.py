@@ -252,17 +252,28 @@ def run_parquet(
     force: bool = False,
 ) -> None:
     command = shlex.split(config.post_file_command)
+    output_dir = Path(config.parquet_output_dir)
     existing_tables: set[str] = set()
     sources: dict[str, dict[str, str]] = {}
     versions = dict(downloader.listed_versions(directory))
     for filename in pending_files:
         if kind := get_zip_file_type(filename):
-            sources.setdefault(FILE_MAPPINGS[kind], {})[filename] = versions.get(filename, "")
+            archives = sources.setdefault(FILE_MAPPINGS[kind], {})
+            if filename in archives:
+                raise ValueError(f"Duplicate archive in listing: {filename}")
+            archives[filename] = versions.get(filename, "")
+
+    if not sources:
+        raise ValueError("No recognized archives in listing")
+    if not is_ecf:
+        for kind, table in FILE_MAPPINGS.items():
+            if kind != ECF_FILE_TYPE and table not in sources and (output_dir / f"{table}.parquet").exists():
+                raise ValueError(f"Incomplete listing: no archives for {table}.parquet")
 
     for table, archives in sources.items():
         if not is_ecf:
             parquet.set_sources(table, archives)
-        if not (Path(config.parquet_output_dir) / f"{table}.parquet").exists():
+        if not (output_dir / f"{table}.parquet").exists():
             continue
         if is_ecf and _should_refresh_ecf_table(parquet, table, force):
             logger.info(f"Refreshing {table}.parquet (ECF source updated or --force requested)")
@@ -272,7 +283,7 @@ def run_parquet(
             logger.info(f"Refreshing {table}.parquet (monthly archives changed or unknown)")
 
     for table in sorted(existing_tables):
-        run_post_file_command(Path(config.parquet_output_dir) / f"{table}.parquet", command)
+        run_post_file_command(output_dir / f"{table}.parquet", command)
 
     file_groups = group_files_by_dependency(pending_files)
     workers = config.process_workers
@@ -586,7 +597,7 @@ def main(cfg: Config | None = None) -> None:
             else:
                 pending_files = list(all_files)
 
-            if not pending_files:
+            if not pending_files and parquet is None:
                 logger.info("All files already processed!")
                 return
 
