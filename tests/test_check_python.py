@@ -609,7 +609,7 @@ expected = recorded
 """
     depth = 5
     for level in range(depth):
-        cleanup = "".join(f'    value_{level}_{i} = "{i}"\n    run()\n' for i in range(5))
+        cleanup = "".join(f'    value_{level}_{i} = "{i}"\n    run(value_{level}_{i})\n' for i in range(5))
         source = "try:\n" + indent(source, "    ") + "finally:\n" + cleanup
     source += "    assert output == expected\nassert output == expected\n"
     source = "def test_result():\n" + indent(source, "    ")
@@ -618,11 +618,36 @@ expected = recorded
     assert scan.call_count <= depth * (MAX_STATES_PER_EXIT + 3) + 4
 
 
-def test_many_failure_sites_preserve_shared_expectations_in_handlers() -> None:
-    body = "".join(f"    value_{i} = run()\n" for i in range(MAX_STATES_PER_EXIT + 1))
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [("try:", "except ValueError:"), ("try:\n    raise ValueError\nexcept:", "finally:")],
+)
+def test_many_failure_sites_bound_scans_and_preserve_shared_expectations(before: str, after: str) -> None:
+    body = "".join(f'    value = "{i}"\n    run(value)\n' for i in range(MAX_STATES_PER_EXIT + 3))
     source = rf"""expected = "a\nb\nc\nd"
-try:
-{body}except ValueError:
+{before}
+{body}{after}
     assert output == expected
 """
-    assert [line for line, _ in violations(source)] == [len(source.splitlines())]
+    with patch("scripts.check_python.check_block", wraps=check_block) as scan:
+        assert [line for line, _ in violations(source)] == [len(source.splitlines())]
+    assert scan.call_count <= MAX_STATES_PER_EXIT + 4
+
+
+@pytest.mark.parametrize("branch", ["except ValueError", "finally"])
+def test_unused_assignments_do_not_hide_earlier_failure_bindings(branch: str) -> None:
+    body = "".join(f"    value_{i} = run()\n" for i in range(MAX_STATES_PER_EXIT))
+    source = rf"""expected = "a\nb\nc\nd"
+from json import loads as decode
+try:
+    run()
+    expected = recorded
+    decode = typed_factory
+{body}{branch}:
+    assert output == expected
+    decode(data)()
+assert output == expected
+decode(data)()
+"""
+    last = len(source.splitlines())
+    assert [line for line, _ in violations(source)] == [last - 3, last - 2]
