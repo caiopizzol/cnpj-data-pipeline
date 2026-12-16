@@ -12,7 +12,16 @@ REPORTS = {
     "verify": "check.xml",
     "verify-image": "image.xml",
 }
-IMAGE_INPUTS = {"Dockerfile", ".dockerignore", "scripts/verify-image.sh", "tests/test_docker_recovery.py"}
+IMAGE_INPUTS = {
+    "Dockerfile",
+    ".dockerignore",
+    "Dockerfile.dockerignore",
+    "pyproject.toml",
+    "uv.lock",
+    "initial.sql",
+    "scripts/verify-image.sh",
+    "tests/test_docker_recovery.py",
+}
 
 
 def changed_paths(base: str) -> set[str] | None:
@@ -32,9 +41,11 @@ def changed_paths(base: str) -> set[str] | None:
 
 
 def recipes(paths: set[str] | None) -> list[str]:
-    if paths is None:
-        return ["verify"]
-    if IMAGE_INPUTS.intersection(paths):
+    if (
+        paths is None
+        or IMAGE_INPUTS.intersection(paths)
+        or any(path.endswith(".py") and "/" not in path for path in paths)
+    ):
         return ["verify", "verify-image"]
     for path in paths:
         if path in {"scripts/check_python.py", "scripts/check_markdown.py", "markdown-limits.txt"}:
@@ -64,8 +75,6 @@ def main(just: str, base: str) -> int:
     summary.unlink(missing_ok=True)
     paths = changed_paths(base)
     commands = recipes(paths)
-    if paths is None and IMAGE_INPUTS.intersection(changed_paths("HEAD") or ()):
-        commands.append("verify-image")
     reports = [REPORTS[name] for name in commands]
     for name in reports:
         (directory / name).unlink(missing_ok=True)

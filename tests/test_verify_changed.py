@@ -42,12 +42,12 @@ def test_committed_changes_and_path_named_head(repository: Path) -> None:
 @pytest.mark.parametrize(
     "paths,expected",
     [
-        (None, ["verify"]),
+        (None, ["verify", "verify-image"]),
         (set[str](), ["check-fast"]),
         ({"README.md", "tests/test_verify_changed.py", "scripts/check_python.py"}, ["check-fast"]),
-        ({"config.py", "downloader.py"}, ["verify"]),
-        ({"processor.py"}, ["verify"]),
-        ({"initial.sql", "processor.py"}, ["verify"]),
+        ({"config.py", "downloader.py"}, ["verify", "verify-image"]),
+        ({"processor.py"}, ["verify", "verify-image"]),
+        ({"initial.sql", "processor.py"}, ["verify", "verify-image"]),
         ({"tests/integration/test_report.py"}, ["verify"]),
         ({"tests/test_removed.py"}, ["verify"]),
         ({"tests/test_data_quality_report.py"}, ["verify"]),
@@ -64,9 +64,10 @@ def test_changed_cli_reports_only_fresh_results(repository: Path, status: int, m
     commit("initial.sql")
     fake = repository / "just"
     fake.write_text(
-        '#!/bin/sh\ntest "$1" = verify || exit 9\n'
+        '#!/bin/sh\ntest "$*" = "verify verify-image" || exit 9\n'
         'test -z "$PYTEST_ADDOPTS" || exit 8\n'
-        f'echo "{JUNIT}" > .verification/check.xml\nexit {status}\n'
+        f'echo "{JUNIT}" > .verification/check.xml\n'
+        f'echo "{JUNIT}" > .verification/image.xml\nexit {status}\n'
     )
     fake.chmod(0o755)
     monkeypatch.setenv("PYTEST_ADDOPTS", "--collect-only")
@@ -77,8 +78,8 @@ def test_changed_cli_reports_only_fresh_results(repository: Path, status: int, m
     assert json.loads(Path(".verification/changed.json").read_text()) == {
         "base": "missing",
         "changed": None,
-        "recipes": ["verify"],
-        "reports": ["check.xml"],
+        "recipes": ["verify", "verify-image"],
+        "reports": ["check.xml", "image.xml"],
         "exit_code": status,
     }
 
@@ -88,6 +89,7 @@ def test_stale_report_cannot_make_an_empty_run_pass(repository: Path) -> None:
     Path(".verification").mkdir()
     stale = Path(".verification/check.xml")
     stale.touch()
+    Path(".verification/image.xml").write_text(JUNIT)
     assert main("true", "missing") == 1
     assert not stale.exists()
 
@@ -98,7 +100,9 @@ def test_stale_report_cannot_make_an_empty_run_pass(repository: Path) -> None:
 def test_empty_or_skipped_run_cannot_pass(repository: Path, content: str) -> None:
     commit("README.md")
     fake = repository / "just"
-    fake.write_text(f"#!/bin/sh\necho '{content}' > .verification/check.xml\n")
+    fake.write_text(
+        f"#!/bin/sh\necho '{content}' > .verification/check.xml\necho '{JUNIT}' > .verification/image.xml\n"
+    )
     fake.chmod(0o755)
     assert main(str(fake), "missing") == 1
     assert json.loads(Path(".verification/changed.json").read_text())["exit_code"] == 1
@@ -128,5 +132,25 @@ def test_every_pipeline_module_runs_the_full_suite() -> None:
     modules = {path.name for path in root.glob("*.py")}
     assert {"processor.py", "file_types.py", "downloader.py", "config.py", "parquet_writer.py"} <= modules
     for module in modules:
-        assert recipes({module}) == ["verify"], module
-        assert recipes({module, "README.md"}) == ["verify"], module
+        assert recipes({module}) == ["verify", "verify-image"], module
+        assert recipes({module, "README.md"}) == ["verify", "verify-image"], module
+
+
+def test_missing_base_includes_committed_image_changes(repository: Path) -> None:
+    commit("Dockerfile")
+    assert changed_paths("HEAD") == set()
+    assert recipes(changed_paths("unavailable")) == ["verify", "verify-image"]
+
+
+def test_each_local_docker_copy_input_triggers_image_verification() -> None:
+    dockerfile = Path(__file__).resolve().parents[1] / "Dockerfile"
+    inputs: set[str] = set()
+    for line in dockerfile.read_text().splitlines():
+        match line.split():
+            case ["COPY", first, *rest] if not first.startswith("--from="):
+                inputs.update([first, *rest[:-1]])
+            case _:
+                continue
+    assert {"database.py", "initial.sql", "uv.lock", "pyproject.toml"} <= inputs
+    for path in inputs:
+        assert recipes({path}) == ["verify", "verify-image"], path
