@@ -44,7 +44,10 @@ include_namespace_packages = true
 [dependency-groups]
 dev = [
     "basedpyright>=1.40.2",
+    "grimp>=3.21",
+    "hypothesis>=6.177.0",
     "msgspec>=0.23.0",
+    "mutmut>=3.10.0",
     "numpy>=2.4.6",
     "pyarrow-stubs>=20.0.0.20260819",
     "pyright==1.1.414",
@@ -72,3 +75,8 @@ select = ["E", "F", "I", "S101", "T20", "TID251"]
 [tool.pyright]
 typeCheckingMode = "strict"
 pythonVersion = "3.11"
+
+[tool.mutmut]
+mutants_dir = ".verification/mutants"
+source_paths = ["scripts/data_quality_report.py"]
+pytest_add_cli_args_test_selection = ["tests/test_data_quality_report.py"]

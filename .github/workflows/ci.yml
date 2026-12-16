@@ -55,6 +55,9 @@ jobs:
       - name: Test with coverage
         run: uv run --frozen pytest --cov --cov-report=xml --cov-report=term-missing --junitxml=.verification/check.xml
 
+      - name: Check CNPJ mutations
+        run: sh scripts/check-mutations.sh
+
       - name: Build Docker image
         run: docker build -t cnpj-recovery:ci .
 
@@ -82,5 +85,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: verification
-          path: .verification/*.xml
+          path: |
+            .verification/*.xml
+            .verification/mutations.tsv
           include-hidden-files: true

@@ -52,7 +52,7 @@ class TestCnpjExpectedDV:
             cnpj_expected_dv("000000000.01")
 
     def test_rejects_wrong_length(self) -> None:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="expected 12 alphanumeric.*12345"):
             cnpj_expected_dv("12345")
         with pytest.raises(ValueError):
             cnpj_expected_dv("00000000000012")

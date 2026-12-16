@@ -9,3 +9,4 @@ parquet/
 .coverage
 coverage.xml
 .verification/
+.hypothesis/
