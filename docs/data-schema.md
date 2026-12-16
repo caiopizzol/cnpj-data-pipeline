@@ -156,7 +156,7 @@ Carregada separadamente via `--ecf` a partir do compartilhamento de Regimes Trib
 | forma_de_tributacao | Forma de tributação declarada na ECF (ex.: `LUCRO REAL`, `LUCRO PRESUMIDO`, `LUCRO ARBITRADO`, `IMUNE DE IRPJ`, `ISENTO DO IRPJ`) |
 | quantidade_de_escrituracoes | Quantidade de escriturações ECF no ano para a chave (`INTEGER`) |
 
-Uma declaração de regime misto pode aparecer em mais de um ZIP. O PostgreSQL e o Parquet mantêm uma linha por chave composta. Na exportação Parquet, o pipeline reúne os dados de cada ano antes de publicar o arquivo. Se a mesma chave tiver contagens diferentes, a exportação falha e preserva o arquivo anterior.
+Uma declaração de regime misto pode aparecer em mais de um ZIP. O PostgreSQL e o Parquet mantêm uma linha por chave composta. Se a mesma chave tiver contagens diferentes, a carga falha nos dois formatos e preserva a versão anterior. Uma correção da forma de tributação remove a chave antiga quando ela deixa de aparecer na fonte.
 
 Os quatro grupos podem cobrir períodos diferentes. A presença de um ano em um grupo não garante que os outros já incluam aquele ano.
 

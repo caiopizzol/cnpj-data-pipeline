@@ -112,6 +112,10 @@ Para manter a base atualizada, configure um cron job ou outro scheduler para exe
 
 Agende `just run --ecf` separadamente. A ECF não usa `--month`. A carga exige os quatro grupos de arquivos (Real, Presumido, Arbitrado e Imunes/Isentas) antes de substituir dados. A retomada considera os nomes dos arquivos e os metadados disponíveis no WebDAV. Se a fonte mudar o conteúdo sem alterar esses dados, use `just run --ecf --force`.
 
+No PostgreSQL, cada versão da ECF substitui a anterior por completo. O pipeline carrega os arquivos em uma tabela temporária e publica os dados e o registro da carga na mesma transação. Se a carga falhar, a versão anterior continua válida. A próxima tentativa reprocessa todos os arquivos da ECF.
+
+Em `upsert`, o pipeline usa `DELETE` para manter a versão anterior disponível para leitura até o fim da transação. Em `replace`, usa `TRUNCATE`, que bloqueia leituras durante a publicação. Reserve espaço para a tabela temporária e as duas versões dos dados.
+
 Após atualizar o cadastro ou a ECF, rode novamente a [receita de cruzamento](recipes/postgres/regimes_tributarios_detalhe.sql) no PostgreSQL. Ela requer [reference_domain_labels](recipes/postgres/reference_domain_labels.sql). O regime corresponde ao ano-calendário da ECF. Os dados cadastrais e do Simples refletem a carga mensal disponível.
 
 ## Configuração
