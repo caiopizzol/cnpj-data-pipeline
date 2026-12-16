@@ -1,5 +1,7 @@
 """Source file names, table layouts and processing order. No I/O dependencies."""
 
+from typing import Literal
+
 FILE_MAPPINGS = {
     "CNAECSV": "cnaes",
     "MOTICSV": "motivos",
@@ -117,6 +119,7 @@ COLUMNS = {
 }
 
 OUTPUT_COLUMNS = {
+    **COLUMNS,
     "SOCIOCSV": ["socio_id"] + COLUMNS["SOCIOCSV"],
     "REGIMETRIBUTARIOCSV": [
         "ano",
@@ -126,6 +129,24 @@ OUTPUT_COLUMNS = {
         "forma_de_tributacao",
         "quantidade_de_escrituracoes",
     ],
+}
+
+
+DATE_COLUMNS: dict[str, list[str]] = {
+    "ESTABELE": ["data_situacao_cadastral", "data_inicio_atividade", "data_situacao_especial"],
+    "SIMPLESCSV": [
+        "data_opcao_pelo_simples",
+        "data_exclusao_do_simples",
+        "data_opcao_pelo_mei",
+        "data_exclusao_do_mei",
+    ],
+    "SOCIOCSV": ["data_entrada_sociedade"],
+}
+
+NUMERIC_COLUMNS: dict[str, dict[str, Literal["float", "integer"]]] = {
+    "EMPRECSV": {"capital_social": "float"},
+    "ESTABELE": {"identificador_matriz_filial": "integer"},
+    "REGIMETRIBUTARIOCSV": {"ano": "integer", "quantidade_de_escrituracoes": "integer"},
 }
 
 
