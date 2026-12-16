@@ -114,24 +114,37 @@ CREATE INDEX IF NOT EXISTS idx_empresas_busca_nome_uf_municipio_razao
     ON empresas_busca_nome
     (uf, municipio_nome, razao_social, cnpj_basico, cnpj_ordem);
 
+-- With UF and municipality fixed, the prefix range can also supply
+-- ORDER BY razao_social COLLATE "C", cnpj_basico, cnpj_ordem.
+-- Keep the index above for callers that rely on locale ordering.
+CREATE INDEX IF NOT EXISTS idx_empresas_busca_nome_uf_municipio_razao_prefix_c
+    ON empresas_busca_nome
+    (uf, municipio_nome, razao_social COLLATE "C", cnpj_basico, cnpj_ordem);
+
 -- UF + CNAE + sort by razao_social.
 CREATE INDEX IF NOT EXISTS idx_empresas_busca_nome_uf_cnae_razao
     ON empresas_busca_nome
     (uf, cnae_fiscal_principal, razao_social, cnpj_basico, cnpj_ordem);
 
+-- Same prefix range and C ordering with UF and CNAE fixed.
+CREATE INDEX IF NOT EXISTS idx_empresas_busca_nome_uf_cnae_razao_prefix_c
+    ON empresas_busca_nome
+    (uf, cnae_fiscal_principal, razao_social COLLATE "C", cnpj_basico, cnpj_ordem);
+
 ANALYZE empresas_busca_nome;
 
 COMMIT;
 
--- Optional: substring LIKE on razao_social via trigram GIN.
--- Uncomment if you need LIKE '%PREFIX%' (or ILIKE) patterns. The index
--- is significantly larger than the b-tree indexes above and refresh is
--- slower; only enable when substring search is a real requirement.
+-- Optional: for LIKE '%TERM%' or ILIKE, enable pg_trgm and build only
+-- the indexes you need. Each adds storage and refresh time.
 --
 --   CREATE EXTENSION IF NOT EXISTS pg_trgm;
 --   CREATE INDEX IF NOT EXISTS idx_empresas_busca_nome_razao_trgm
 --       ON empresas_busca_nome
 --       USING gin (razao_social gin_trgm_ops);
+--   CREATE INDEX IF NOT EXISTS idx_empresas_busca_nome_fantasia_trgm
+--       ON empresas_busca_nome
+--       USING gin (nome_fantasia gin_trgm_ops);
 
 -- Storage check (run separately):
 --   SELECT
