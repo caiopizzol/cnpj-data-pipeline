@@ -9,6 +9,7 @@ import pytest
 from scripts.verify_changed import changed_paths, main, recipes
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verify_changed.py"
+JUNIT = "<testsuites><testsuite><testcase/></testsuite></testsuites>"
 
 
 def commit(path: str) -> None:
@@ -60,8 +61,13 @@ def test_routes(paths: set[str] | None, expected: list[str]) -> None:
 def test_changed_cli_reports_only_fresh_results(repository: Path, status: int, monkeypatch: pytest.MonkeyPatch) -> None:
     commit("initial.sql")
     fake = repository / "just"
-    fake.write_text(f'#!/bin/sh\ntest "$1" = verify || exit 9\ntouch .verification/check.xml\nexit {status}\n')
+    fake.write_text(
+        '#!/bin/sh\ntest "$1" = verify || exit 9\n'
+        'test -z "$PYTEST_ADDOPTS" || exit 8\n'
+        f'echo "{JUNIT}" > .verification/check.xml\nexit {status}\n'
+    )
     fake.chmod(0o755)
+    monkeypatch.setenv("PYTEST_ADDOPTS", "--collect-only")
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), str(fake), "missing"])
     with pytest.raises(SystemExit) as result:
         runpy.run_path(str(SCRIPT), run_name="__main__")
@@ -82,3 +88,15 @@ def test_stale_report_cannot_make_an_empty_run_pass(repository: Path) -> None:
     stale.touch()
     assert main("true", "missing") == 1
     assert not stale.exists()
+
+
+@pytest.mark.parametrize(
+    "content", ["", '<testsuite tests="0"/>', "<testsuite><testcase><skipped/></testcase></testsuite>"]
+)
+def test_empty_or_skipped_run_cannot_pass(repository: Path, content: str) -> None:
+    commit("README.md")
+    fake = repository / "just"
+    fake.write_text(f"#!/bin/sh\necho '{content}' > .verification/check.xml\n")
+    fake.chmod(0o755)
+    assert main(str(fake), "missing") == 1
+    assert json.loads(Path(".verification/changed.json").read_text())["exit_code"] == 1

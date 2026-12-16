@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from xml.etree import ElementTree
 
 REPORTS = {
     "check-fast": "fast.xml",
@@ -56,6 +57,14 @@ def recipes(paths: set[str] | None) -> list[str]:
     return [name for name in REPORTS if name in selected]
 
 
+def ran_tests(report: Path) -> bool:
+    try:
+        tree = ElementTree.parse(report)
+    except ElementTree.ParseError:
+        return False
+    return any(case.find("skipped") is None for case in tree.iter("testcase"))
+
+
 def main(just: str, base: str) -> int:
     directory = Path(".verification")
     directory.mkdir(exist_ok=True)
@@ -67,10 +76,12 @@ def main(just: str, base: str) -> int:
     for name in reports:
         (directory / name).unlink(missing_ok=True)
     sys.stderr.write(f"Against {base}, running {', '.join(commands)}\n")
-    status = subprocess.run([just, *commands]).returncode
+    env = os.environ.copy()
+    env.pop("PYTEST_ADDOPTS", None)
+    status = subprocess.run([just, *commands], env=env).returncode
     written = [name for name in reports if (directory / name).is_file()]
-    if not status and reports != written:
-        sys.stderr.write("Missing verification report\n")
+    if not status and (reports != written or not all(ran_tests(directory / name) for name in written)):
+        sys.stderr.write("Missing or invalid verification report, or no tests ran\n")
         status = 1
     summary.write_text(
         json.dumps(
