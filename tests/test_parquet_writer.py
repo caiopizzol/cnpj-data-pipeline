@@ -135,6 +135,28 @@ class TestClose:
 
 
 class TestWriteManifest:
+    @pytest.mark.parametrize(
+        "metadata, expected",
+        [
+            (None, "unknown"),
+            ("[project]", "unknown"),
+            ("project.version = 42", "unknown"),
+            ('project.version = "1.2.3"', "1.2.3"),
+        ],
+    )
+    def test_pipeline_version_from_project_metadata(
+        self,
+        writer: ParquetWriter,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        metadata: str | None,
+        expected: str,
+    ) -> None:
+        monkeypatch.setattr("parquet_writer.__file__", str(tmp_path / "parquet_writer.py"))
+        if metadata is not None:
+            (tmp_path / "pyproject.toml").write_text(metadata)
+        assert writer.write_manifest()["pipelineVersion"] == expected
+
     def test_writes_manifest_json(
         self,
         writer: ParquetWriter,

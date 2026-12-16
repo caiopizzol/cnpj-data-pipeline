@@ -155,15 +155,18 @@ def test_cli_report_scope_matches_measurement_sampling(
     mock_member(conn, "close").assert_called_once_with()
 
 
-def test_count_query_without_row_fails() -> None:
-
+@pytest.mark.parametrize(
+    "row, message",
+    [(None, "Count query returned no row"), ((), "Expected an integer"), (("42",), "Expected an integer")],
+)
+def test_invalid_count_query_result_fails(row: tuple[object, ...] | None, message: str) -> None:
     conn = MagicMock()
     cursor = MagicMock()
-    mock_member(cursor, "fetchone").return_value = None
+    mock_member(cursor, "fetchone").return_value = row
     context = MagicMock()
     context.__enter__ = MagicMock(return_value=cursor)
     mock_member(conn, "cursor").return_value = context
-    with pytest.raises(RuntimeError, match="Count query returned no row"):
+    with pytest.raises(RuntimeError, match=message):
         report_module.measure_exterior_uf(conn)
 
 
