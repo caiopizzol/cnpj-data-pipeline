@@ -127,3 +127,8 @@ def empresas_busca_nome_counts(test_db: Database, empresas_busca_nome: None) -> 
 @pytest.fixture
 def cnaes_hierarquia(test_db: Database) -> None:
     apply_recipe(test_db, "cnaes_hierarquia")
+
+
+@pytest.fixture
+def regimes_tributarios_detalhe(test_db: Database, reference_domain_labels: None) -> None:
+    apply_recipe(test_db, "regimes_tributarios_detalhe")

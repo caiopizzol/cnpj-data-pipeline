@@ -9,6 +9,7 @@ erDiagram
     EMPRESAS ||--o{ ESTABELECIMENTOS : possui
     EMPRESAS ||--o{ SOCIOS : tem
     EMPRESAS ||--o| DADOS_SIMPLES : "opta por"
+    EMPRESAS |o--o{ REGIMES_TRIBUTARIOS : "declara (ECF)"
 
     EMPRESAS }o--|| NATUREZAS_JURIDICAS : "tem tipo"
     EMPRESAS }o--|| QUALIFICACOES_SOCIOS : "responsável"
@@ -25,6 +26,8 @@ erDiagram
 > **Nota:** Dados históricos podem ter inconsistências legítimas (códigos de município antigos, CNAEs desativados, etc.). Evite forçar integridade referencial completa.
 
 ## Formato dos Arquivos
+
+A tabela abaixo descreve o cadastro mensal. Os [arquivos da ECF](#regimes_tributarios) usam dois formatos próprios.
 
 | Propriedade | Valor |
 |-------------|-------|
@@ -140,6 +143,27 @@ erDiagram
 | data_opcao_mei | Data de opção |
 | data_exclusao_mei | Data de exclusão |
 
+### regimes_tributarios
+
+Carregada separadamente via `--ecf` a partir do compartilhamento de Regimes Tributários (ECF) da Receita Federal. Chave primária composta: `(ano, cnpj, cnpj_da_scp, forma_de_tributacao)`.
+
+| Campo | Descrição |
+|-------|-----------|
+| ano | Ano-calendário da ECF (4 dígitos, `INTEGER`) |
+| cnpj | CNPJ sem máscara (14 caracteres alfanuméricos) |
+| cnpj_basico | 8 primeiros caracteres de `cnpj` (derivado para cruzar com `empresas` e `dados_simples`) |
+| cnpj_da_scp | CNPJ da SCP (14 caracteres, zero-padded quando numérico) ou `'0'` quando não é SCP |
+| forma_de_tributacao | Forma de tributação declarada na ECF (ex.: `LUCRO REAL`, `LUCRO PRESUMIDO`, `LUCRO ARBITRADO`, `IMUNE DE IRPJ`, `ISENTO DO IRPJ`) |
+| quantidade_de_escrituracoes | Quantidade de escriturações ECF no ano para a chave (`INTEGER`) |
+
+Uma declaração de regime misto pode aparecer em mais de um ZIP. O PostgreSQL e o Parquet mantêm uma linha por chave composta. Se a mesma chave tiver contagens diferentes, a carga falha nos dois formatos e preserva a versão anterior. Uma correção da forma de tributação remove a chave antiga quando ela deixa de aparecer na fonte.
+
+Os quatro grupos podem cobrir períodos diferentes. A presença de um ano em um grupo não garante que os outros já incluam aquele ano.
+
+**Formatos dos arquivos ECF (UTF-8 com cabeçalho):**
+- **Lucro Real, Lucro Presumido e Lucro Arbitrado:** 5 colunas delimitadas por `,` (`ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes`), já agregados por chave.
+- **Imunes e Isentas (layout dez/2026+):** arquivos `imunes-e-isentas-*.csv` com 12 colunas delimitadas por `|` (uma linha por escrituração individual). O pipeline mapeia `f0000_ano → ano`, `cod_scp → cnpj_da_scp`, `forma_trib → forma_de_tributacao` e agrega a contagem de escriturações por chave composta para manter semântica equivalente à dos demais arquivos.
+
 ## Tabelas de Referência
 
 | Tabela | Campos |
@@ -153,7 +177,8 @@ erDiagram
 
 ## Fonte Oficial
 
-- **Download**: https://arquivos.receitafederal.gov.br/index.php/s/YggdBLfdninEJX9
+- **Download (Cadastro)**: https://arquivos.receitafederal.gov.br/index.php/s/YggdBLfdninEJX9
+- **Download (Regimes Tributários / ECF)**: https://arquivos.receitafederal.gov.br/index.php/s/MPPfFit7g7zdA8C
 - **Layout CSV**: https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf
 - **Nota Técnica 47/2024**: https://www.gov.br/receitafederal/dados/nota_cocad_no_47_2024.pdf/
 - **Nota Técnica 86/2024**: https://www.gov.br/receitafederal/dados/nota-cocad-rfb-86-2024.pdf/

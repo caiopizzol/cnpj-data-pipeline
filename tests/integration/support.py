@@ -23,6 +23,8 @@ PROCESSING_ORDER = [
     "ESTABELE.csv",
     "SOCIOCSV.csv",
     "SIMPLESCSV.csv",
+    "REGIMETRIBUTARIOCSV.csv",
+    "imunes-e-isentas-2025.csv",
 ]
 
 EXPECTED_COUNTS = {
@@ -36,6 +38,7 @@ EXPECTED_COUNTS = {
     "estabelecimentos": 2006,
     "socios": 2000,
     "dados_simples": 2000,
+    "regimes_tributarios": 9,
 }
 
 # Crafted fixture rows (cnpj_basico 99000001-99000004) exercise the enriched

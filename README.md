@@ -99,13 +99,26 @@ just run                          # Processar mês mais recente
 just run --list                   # Listar meses disponíveis
 just run --month 2024-11          # Processar mês específico
 just run --month 2024-11 --force  # Reprocessar mês no PostgreSQL
+just run --ecf                    # Processar Regimes Tributários (ECF)
+just run --ecf --list             # Listar arquivos de ECF disponíveis
+just run --ecf --force            # Reprocessar ECF (PostgreSQL ou Parquet)
 ```
 
 ### Atualizações recorrentes
 
-Cada comando executa o pipeline uma vez e encerra. Sem `--month`, ele seleciona a competência mais recente disponível. No PostgreSQL, arquivos já processados são ignorados.
+Cada comando executa o pipeline uma vez e encerra. Na carga cadastral, sem `--month`, ele seleciona a competência mais recente disponível. No PostgreSQL, arquivos já processados são ignorados.
 
 Para manter a base atualizada, configure um cron job ou outro scheduler para executar periodicamente `just run` ou `docker compose run --rm pipeline`. Não use `--force` nas execuções agendadas. Uma execução trava o `TEMP_DIR` até terminar: se o agendador iniciar outra enquanto a anterior ainda roda, a nova sai com erro sem tocar em nada. Execuções que precisam rodar ao mesmo tempo devem usar `TEMP_DIR` diferentes.
+
+Agende `just run --ecf` separadamente. A ECF não usa `--month`. A carga exige os quatro grupos de arquivos (Real, Presumido, Arbitrado e Imunes/Isentas) antes de substituir dados. A retomada considera os nomes dos arquivos e os metadados disponíveis no WebDAV. Se a fonte mudar o conteúdo sem alterar esses dados, use `just run --ecf --force`.
+
+No PostgreSQL, cada versão da ECF substitui a anterior por completo. O pipeline carrega os arquivos em uma tabela temporária e publica os dados e o registro da carga na mesma transação. Se a carga falhar, a versão anterior continua válida.
+
+Se a carga de uma nova versão falhar, rode `just run --ecf` de novo para reprocessar todos os arquivos. Se você usou `--force`, repita `just run --ecf --force`. Sem essa opção, o pipeline pode considerar a versão já processada se os nomes e metadados dos arquivos continuarem iguais.
+
+Em `upsert`, o pipeline usa `DELETE` para manter a versão anterior disponível para leitura até o fim da transação. Em `replace`, usa `TRUNCATE`, que bloqueia leituras durante a publicação. Reserve espaço para a tabela temporária e as duas versões dos dados.
+
+Após atualizar o cadastro ou a ECF, rode novamente a [receita de cruzamento](recipes/postgres/regimes_tributarios_detalhe.sql) no PostgreSQL. Ela requer [reference_domain_labels](recipes/postgres/reference_domain_labels.sql). O regime corresponde ao ano-calendário da ECF. Os dados cadastrais e do Simples refletem a carga mensal disponível.
 
 ## Configuração
 
@@ -204,6 +217,8 @@ parquet/
   manifest.json
 ```
 
+Com `--ecf`, exporta `regimes_tributarios.parquet` e um manifesto separado (`manifest-ecf.json`), preservando o `manifest.json` da carga mensal.
+
 Consulte com DuckDB:
 ```sql
 SELECT * FROM 'parquet/empresas.parquet' WHERE cnpj_basico = '00000000';
@@ -219,7 +234,8 @@ SELECT COUNT(*) FROM 'parquet/estabelecimentos.parquet' WHERE uf = 'SP';
 ```
 EMPRESAS (1) ─── (N) ESTABELECIMENTOS
          ├─── (N) SOCIOS
-         └─── (1) DADOS_SIMPLES
+         ├─── (1) DADOS_SIMPLES
+         └─── (N) REGIMES_TRIBUTARIOS  (via --ecf)
 ```
 
 > [!IMPORTANT]
@@ -234,9 +250,9 @@ Estes dados são **públicos e oficiais**, disponibilizados pela própria Receit
 | | |
 |---|---|
 | **Fonte** | [Portal de Dados Abertos — CNPJ](https://dados.gov.br/dados/conjuntos-dados/cadastro-nacional-da-pessoa-juridica---cnpj) |
-| **Repositório** | [Receita Federal — Nextcloud](https://arquivos.receitafederal.gov.br/index.php/s/YggdBLfdninEJX9) |
-| **Publicação da fonte** | Mensal, pela Receita Federal |
-| **Formato** | CSV (`;` separador, ISO-8859-1) |
+| **Repositórios** | [Cadastro](https://arquivos.receitafederal.gov.br/index.php/s/YggdBLfdninEJX9) e [Regimes Tributários (ECF)](https://arquivos.receitafederal.gov.br/index.php/s/MPPfFit7g7zdA8C) |
+| **Publicação do cadastro** | Mensal, pela Receita Federal |
+| **Formato** | Cadastro em ISO-8859-1 com `;`. [ECF](docs/data-schema.md#regimes_tributarios) em UTF-8 com `,` ou `\|` conforme o arquivo. |
 | **Base legal** | [Lei 12.527/2011](https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12527.htm) (Lei de Acesso à Informação), art. 8° |
 | **Regulamentação** | [Decreto 10.046/2019](https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2019/decreto/D10046.htm) |
 | **Nota Técnica** | [RFB/COCAD n° 47/2024](https://www.gov.br/receitafederal/dados/nota_cocad_no_47_2024.pdf/) (alterada pela [NT 86/2024](https://www.gov.br/receitafederal/dados/nota-cocad-rfb-86-2024.pdf/)) |
@@ -248,7 +264,7 @@ O conjunto de dados CNPJ no Portal de Dados Abertos contém três recursos:
 |---------|-----------|--------|
 | Dicionário de dados | Layout e metadados dos arquivos | Referência |
 | **Inscrições no CNPJ** | Dados cadastrais de empresas, estabelecimentos, sócios e Simples Nacional | **Processado por este pipeline** |
-| Regimes Tributários | Forma de tributação (ECF): Lucro Real, Presumido, Arbitrado, Imunes/Isentas | Ainda não suportado |
+| **Regimes Tributários** | Forma de tributação (ECF): Lucro Real, Presumido, Arbitrado, Imunes/Isentas | **Processado via `--ecf`** |
 
 A Coordenação-Geral de Gestão de Cadastros e Benefícios Fiscais (Cocad) classifica estes dados como **dados públicos, de livre acesso a qualquer interessado** (NT 47/2024, item 10). CPFs de sócios são mascarados conforme art. 198 da [Lei 5.172/1966](https://www.planalto.gov.br/ccivil_03/leis/l5172compilado.htm) (CTN).
 
