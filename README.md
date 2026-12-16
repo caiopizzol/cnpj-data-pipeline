@@ -106,9 +106,13 @@ just run --ecf --force            # Reprocessar ECF (PostgreSQL ou Parquet)
 
 ### Atualizações recorrentes
 
-Cada comando executa o pipeline uma vez e encerra. Sem `--month`, ele seleciona a competência mais recente disponível. No PostgreSQL, arquivos já processados são ignorados.
+Cada comando executa o pipeline uma vez e encerra. Na carga cadastral, sem `--month`, ele seleciona a competência mais recente disponível. No PostgreSQL, arquivos já processados são ignorados.
 
 Para manter a base atualizada, configure um cron job ou outro scheduler para executar periodicamente `just run` ou `docker compose run --rm pipeline`. Não use `--force` nas execuções agendadas. Uma execução trava o `TEMP_DIR` até terminar: se o agendador iniciar outra enquanto a anterior ainda roda, a nova sai com erro sem tocar em nada. Execuções que precisam rodar ao mesmo tempo devem usar `TEMP_DIR` diferentes.
+
+Agende `just run --ecf` separadamente. A ECF não usa `--month`. A carga exige os quatro grupos de arquivos (Real, Presumido, Arbitrado e Imunes/Isentas) antes de substituir dados. A retomada considera os nomes dos arquivos e os metadados disponíveis no WebDAV. Se a fonte mudar o conteúdo sem alterar esses dados, use `just run --ecf --force`.
+
+Após atualizar o cadastro ou a ECF, rode novamente a [receita de cruzamento](recipes/postgres/regimes_tributarios_detalhe.sql) no PostgreSQL. Ela requer [reference_domain_labels](recipes/postgres/reference_domain_labels.sql). O regime corresponde ao ano da declaração. Os dados cadastrais e do Simples refletem a carga mensal disponível.
 
 ## Configuração
 

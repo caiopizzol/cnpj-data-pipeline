@@ -154,6 +154,10 @@ Carregada separadamente via `--ecf` a partir do compartilhamento de Regimes Trib
 | forma_de_tributacao | Forma de tributação declarada na ECF (ex.: `LUCRO REAL`, `LUCRO PRESUMIDO`, `LUCRO ARBITRADO`, `IMUNE DE IRPJ`, `ISENTO DO IRPJ`) |
 | quantidade_de_escrituracoes | Quantidade de escriturações ECF no ano para a chave (`INTEGER`) |
 
+Uma declaração de regime misto pode aparecer em mais de um ZIP. O PostgreSQL e o Parquet mantêm uma linha por chave composta. Na exportação Parquet, o pipeline reúne os dados de cada ano antes de publicar o arquivo. Se a mesma chave tiver contagens diferentes, a exportação falha e preserva o arquivo anterior.
+
+Os quatro grupos podem cobrir períodos diferentes. A presença de um ano em um grupo não garante que os outros já incluam aquele ano.
+
 **Formatos dos arquivos ECF (UTF-8 com cabeçalho):**
 - **Lucro Real, Lucro Presumido e Lucro Arbitrado:** 5 colunas delimitadas por `,` (`ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes`), já agregados por chave.
 - **Imunes e Isentas (layout dez/2026+):** arquivos `imunes-e-isentas-*.csv` com 12 colunas delimitadas por `|` (uma linha por escrituração individual). O pipeline mapeia `f0000_ano → ano`, `cod_scp → cnpj_da_scp`, `forma_trib → forma_de_tributacao` e agrega a contagem de escriturações por chave composta para manter semântica equivalente à dos demais arquivos.
