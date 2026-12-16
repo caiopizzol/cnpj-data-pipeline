@@ -15,7 +15,9 @@ RECIPES = sorted(RECIPES_DIR.glob("*.sql"))
 @pytest.mark.parametrize("path", RECIPES, ids=[p.stem for p in RECIPES])
 def test_recipe_runs_in_one_transaction(path: Path) -> None:
     code = [
-        line.strip() for line in path.read_text().splitlines() if line.strip() and not line.lstrip().startswith("--")
+        line.strip()
+        for line in path.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.lstrip().startswith("--")
     ]
     assert code[0] == "BEGIN;", f"{path.name} must start with BEGIN;"
     assert code[-1] == "COMMIT;", f"{path.name} must end with COMMIT;"

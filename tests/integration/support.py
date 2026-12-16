@@ -76,5 +76,5 @@ def load_source_fixtures(db: Database) -> None:
 
 def apply_recipe(db: Database, name: str) -> None:
     with db.connect().cursor() as cur:
-        cur.execute((RECIPES_DIR / f"{name}.sql").read_text())
+        cur.execute((RECIPES_DIR / f"{name}.sql").read_text(encoding="utf-8"))
     db.connect().commit()
