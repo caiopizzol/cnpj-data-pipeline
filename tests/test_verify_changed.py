@@ -14,9 +14,8 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verify_changed.py"
 def commit(path: str) -> None:
     Path(path).write_text("content")
     subprocess.run(["git", "add", path], check=True)
-    subprocess.run(
-        ["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "-m", "test: add"], check=True
-    )
+    git = ["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.org"]
+    subprocess.run([*git, "-c", "core.hooksPath=/dev/null", "commit", "--no-gpg-sign", "-m", "test: add"], check=True)
 
 
 def test_collects_every_change_even_when_working_tree_reverts_index(repository: Path) -> None:
@@ -29,6 +28,14 @@ def test_collects_every_change_even_when_working_tree_reverts_index(repository: 
     Path("config.py").rename("new\nname.py")
     assert changed_paths("HEAD~1") == {"config.py", "initial.sql", "new\nname.py"}
     assert changed_paths("HEAD") == {"config.py", "initial.sql", "new\nname.py"}
+
+
+def test_committed_changes_and_path_named_head(repository: Path) -> None:
+    commit("README.md")
+    commit("Dockerfile")
+    Path("HEAD").touch()
+    assert changed_paths("HEAD~1") == {"Dockerfile", "HEAD"}
+    assert changed_paths("HEAD") == {"HEAD"}
 
 
 @pytest.mark.parametrize(

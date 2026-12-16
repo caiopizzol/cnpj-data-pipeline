@@ -23,8 +23,8 @@ def changed_paths(base: str) -> set[str] | None:
     diff = ["git", "diff", "--no-renames", "--name-only", "-z"]
     paths: set[str] = set()
     for command in (
-        [*diff, ancestor.stdout.strip(), "HEAD"],
-        [*diff, "--cached", "HEAD"],
+        [*diff, ancestor.stdout.strip(), "HEAD", "--"],
+        [*diff, "--cached", "HEAD", "--"],
         diff,
         ["git", "ls-files", "--others", "--exclude-standard", "-z"],
     ):
