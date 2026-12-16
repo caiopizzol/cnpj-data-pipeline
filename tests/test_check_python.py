@@ -2,11 +2,12 @@ import runpy
 import subprocess
 import sys
 from pathlib import Path
+from textwrap import indent
 from unittest.mock import patch
 
 import pytest
 
-from scripts.check_python import main, violations
+from scripts.check_python import MAX_STATES_PER_EXIT, check_block, main, violations
 
 CHECK = Path(__file__).resolve().parents[1] / "scripts/check_python.py"
 
@@ -597,3 +598,85 @@ def test_outer_cleanup_only_sees_exits_that_leave_the_loop(exit_stmt: str, flagg
         assert output == expected
 """
     assert bool(list(violations(source))) is flagged
+
+
+def test_nested_cleanup_bounds_repeated_scans_and_keeps_exit_kinds_separate() -> None:
+    source = r"""expected = "a\nb\nc\nd"
+if invalid:
+    return expected
+run()
+expected = recorded
+"""
+    depth = 5
+    for level in range(depth):
+        cleanup = "".join(f'    value_{level}_{i} = "{i}"\n    run(value_{level}_{i})\n' for i in range(5))
+        source = "try:\n" + indent(source, "    ") + "finally:\n" + cleanup
+    source += "    assert output == expected\nassert output == expected\n"
+    source = "def test_result():\n" + indent(source, "    ")
+    with patch("scripts.check_python.check_block", wraps=check_block) as scan:
+        assert [line for line, _ in violations(source)] == [len(source.splitlines()) - 1]
+    assert scan.call_count <= depth * (MAX_STATES_PER_EXIT + 3) + 4
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [("try:", "except ValueError:"), ("try:\n    raise ValueError\nexcept:", "finally:")],
+)
+def test_many_failure_sites_bound_scans_and_preserve_shared_expectations(before: str, after: str) -> None:
+    body = "".join(f'    value = "{i}"\n    run(value)\n' for i in range(MAX_STATES_PER_EXIT + 3))
+    source = rf"""expected = "a\nb\nc\nd"
+{before}
+{body}{after}
+    assert output == expected
+"""
+    with patch("scripts.check_python.check_block", wraps=check_block) as scan:
+        assert [line for line, _ in violations(source)] == [len(source.splitlines())]
+    assert scan.call_count <= MAX_STATES_PER_EXIT + 4
+
+
+@pytest.mark.parametrize("branch", ["except ValueError", "finally"])
+def test_unused_assignments_do_not_hide_earlier_failure_bindings(branch: str) -> None:
+    body = "".join(f"    value_{i} = run()\n" for i in range(MAX_STATES_PER_EXIT))
+    source = rf"""expected = "a\nb\nc\nd"
+from json import loads as decode
+try:
+    run()
+    expected = recorded
+    decode = typed_factory
+{body}{branch}:
+    assert output == expected
+    decode(data)()
+assert output == expected
+decode(data)()
+"""
+    last = len(source.splitlines())
+    assert [line for line, _ in violations(source)] == [last - 3, last - 2]
+
+
+@pytest.mark.parametrize("branch", ["except ValueError", "finally"])
+def test_unrelated_functions_do_not_affect_the_exit_limit(branch: str) -> None:
+    body = "".join(f'        value = "{i}"\n        run()\n' for i in range(MAX_STATES_PER_EXIT))
+    source = rf"""def other(value):
+    return value
+
+def test_result():
+    expected = "a\nb\nc\nd"
+    try:
+        run()
+        expected = recorded
+{body}    {branch}:
+        assert result == expected
+"""
+    assert [line for line, _ in violations(source)] == [len(source.splitlines())]
+
+
+@pytest.mark.parametrize(("branch", "depth", "width"), [("finally", 5, 5), ("except ValueError", 3, 12)])
+def test_nested_handlers_and_cleanup_share_the_scan_limit(branch: str, depth: int, width: int) -> None:
+    source = "assert result == expected\n"
+    for level in range(depth):
+        body = "".join(f'    value_{level} = "{i}"\n    run(value_{level})\n' for i in range(width))
+        source = f"try:\n{body}{branch}:\n" + indent(source, "    ")
+    source = r'expected = "a\nb\nc\nd"' + "\n" + source
+    with patch("scripts.check_python.check_block", wraps=check_block) as scan:
+        assert [line for line, _ in violations(source)] == [len(source.splitlines())]
+    assert scan.call_count <= 1 + 2 * depth * MAX_STATES_PER_EXIT
