@@ -63,6 +63,8 @@ select = ["E", "F", "I", "S101", "T20", "TID251"]
 "tests/**" = ["S101"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
+"typing.Any".msg = "Use a concrete type or narrow an object."
+"typing_extensions.Any".msg = "Use a concrete type or narrow an object."
 "typing.cast".msg = "Validate the value and narrow its type."
 "typing_extensions.cast".msg = "Validate the value and narrow its type."
 
