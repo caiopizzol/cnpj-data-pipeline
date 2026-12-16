@@ -1,8 +1,10 @@
 name: Review policy
 
+# Enabling auto-merge or adding a label starts both policy checks on a bot PR.
+# Approve CI separately. After a bot rewrite, repeat on the new head.
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened, ready_for_review, edited, auto_merge_enabled]
+    types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled, auto_merge_enabled]
 
 permissions:
   checks: read

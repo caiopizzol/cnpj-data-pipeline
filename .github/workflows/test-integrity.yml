@@ -4,7 +4,7 @@ name: Test integrity
 # judges it. The action reads git only and never checks out or runs the pull request's code.
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled, auto_merge_enabled]
 
 # `actions: read` and `checks: read` let a title edit or an unrelated label keep the verdict
 # already on this commit.
