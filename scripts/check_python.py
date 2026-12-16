@@ -214,6 +214,14 @@ def shared_bindings(left: Bindings, right: Bindings) -> Bindings:
     return {name: left[name] for name in left.keys() & right.keys() if equivalent_bindings(left[name], right[name])}
 
 
+def scope_reads(tree: ast.AST) -> Callable[[], set[str]]:
+    @cache
+    def read_names() -> set[str]:
+        return {node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)}
+
+    return read_names
+
+
 def bounded_exits(paths: Exits, read_names: Callable[[], set[str]]) -> Exits:
     if len(paths) <= MAX_STATES_PER_EXIT:
         return paths
@@ -394,8 +402,10 @@ def check_block(
                 nested: Exits = {}
                 yield from check_block(child, block, values, read_names, nested)
                 exits.update((key, bindings) for key, bindings in nested.items() if key[0] is not Exit.LOOP)
+            elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                yield from check_block(child, block, inherited if method else values, scope_reads(child))
             else:
-                yield from check_block(child, block, inherited if method else values, read_names)
+                yield from check_block(child, block, values, read_names)
     return values
 
 
@@ -430,12 +440,8 @@ def violations(source: str) -> Iterator[tuple[int, str]]:
 
     tree = ast.parse(source)
 
-    @cache
-    def read_names() -> set[str]:
-        return {node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)}
-
     builtins: Bindings = {"getattr": Dynamic.FUNCTION, "eval": Dynamic.FUNCTION}
-    yield from dict.fromkeys(check_block(tree, tree.body, builtins, read_names))
+    yield from dict.fromkeys(check_block(tree, tree.body, builtins, scope_reads(tree)))
 
 
 def main(*, staged: bool = False) -> int:

@@ -651,3 +651,20 @@ decode(data)()
 """
     last = len(source.splitlines())
     assert [line for line, _ in violations(source)] == [last - 3, last - 2]
+
+
+@pytest.mark.parametrize("branch", ["except ValueError", "finally"])
+def test_unrelated_functions_do_not_affect_the_exit_limit(branch: str) -> None:
+    body = "".join(f'        value = "{i}"\n        run()\n' for i in range(MAX_STATES_PER_EXIT))
+    source = rf"""def other(value):
+    return value
+
+def test_result():
+    expected = "a\nb\nc\nd"
+    try:
+        run()
+        expected = recorded
+{body}    {branch}:
+        assert result == expected
+"""
+    assert [line for line, _ in violations(source)] == [len(source.splitlines())]
