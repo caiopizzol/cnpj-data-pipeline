@@ -4,14 +4,24 @@ import subprocess
 import sys
 import tokenize
 from collections.abc import Generator, Iterator
+from enum import Enum, auto
 from io import BytesIO, StringIO
 from pathlib import Path
 
 
-def written_text(node: ast.expr, values: dict[str, str]) -> str:
+class Dynamic(Enum):
+    JSON_MODULE = auto()
+    FUNCTION = auto()
+
+
+Bindings = dict[str, str | Dynamic]
+
+
+def written_text(node: ast.expr, values: Bindings) -> str:
     match node:
         case ast.Name(id=name):
-            return values.get(name, "")
+            bound = values.get(name)
+            return bound if isinstance(bound, str) else ""
         case ast.Constant(value=str() as text):
             return text
         case ast.Constant(value=bytes() as data):
@@ -32,29 +42,36 @@ def written_text(node: ast.expr, values: dict[str, str]) -> str:
             return ""
 
 
-def assigned_text(target: ast.expr, value: ast.expr, values: dict[str, str]) -> Iterator[tuple[str, str]]:
+def fixed_width(parts: list[ast.expr]) -> int:
+    return next((i for i, part in enumerate(parts) if isinstance(part, ast.Starred)), len(parts))
+
+
+def assigned_text(target: ast.expr, value: ast.expr, values: Bindings) -> Iterator[tuple[str, str]]:
     if isinstance(target, ast.Name):
         yield target.id, written_text(value, values)
         return
     if isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List)):
         targets, items = target.elts, value.elts
-        star = next((i for i, part in enumerate(targets) if isinstance(part, ast.Starred)), None)
-        extra = len(items) - len(targets)
-        fits = extra == 0 if star is None else extra >= -1
-        if fits and not any(isinstance(item, ast.Starred) for item in items):
+        has_rest = any(isinstance(part, ast.Starred) for part in targets)
+        fixed_items = sum(not isinstance(item, ast.Starred) for item in items)
+        enough = fixed_items >= len(targets) - int(has_rest) or fixed_items < len(items)
+        if enough and (has_rest or fixed_items <= len(targets)):
+            prefix = min(fixed_width(targets), fixed_width(items))
+            suffix = min(fixed_width(targets[::-1]), fixed_width(items[::-1]))
             for index, part in enumerate(targets):
-                if index == star:
+                if index < prefix:
+                    yield from assigned_text(part, items[index], values)
+                elif len(targets) - index <= suffix:
+                    yield from assigned_text(part, items[index - len(targets)], values)
+                else:
                     for name in shadowed_names(part):
                         yield name, ""
-                else:
-                    offset = extra if star is not None and index > star else 0
-                    yield from assigned_text(part, items[index + offset], values)
             return
     for name in shadowed_names(target):
         yield name, ""
 
 
-def expressions(node: ast.AST, values: dict[str, str]) -> Iterator[tuple[ast.expr, dict[str, str]]]:
+def expressions(node: ast.AST, values: Bindings) -> Iterator[tuple[ast.expr, Bindings]]:
     if isinstance(node, (ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp)):
         local = values.copy()
         for generator in node.generators:
@@ -74,7 +91,7 @@ def expressions(node: ast.AST, values: dict[str, str]) -> Iterator[tuple[ast.exp
             yield from expressions(child, values)
 
 
-def comparisons(node: ast.AST, values: dict[str, str]) -> Iterator[tuple[ast.expr, dict[str, str]]]:
+def comparisons(node: ast.AST, values: Bindings) -> Iterator[tuple[ast.expr, Bindings]]:
     if isinstance(node, ast.Assert):
         for test, local in expressions(node.test, values):
             if isinstance(test, ast.Compare) and any(
@@ -93,6 +110,9 @@ def comparisons(node: ast.AST, values: dict[str, str]) -> Iterator[tuple[ast.exp
 
 
 def context_assignments(node: ast.AST) -> Iterator[ast.NamedExpr]:
+    if isinstance(node, ast.GeneratorExp):
+        yield from context_assignments(node.generators[0].iter)
+        return
     if isinstance(node, ast.Lambda):
         yield from context_assignments(node.args)
         return
@@ -132,83 +152,73 @@ def blocks(tree: ast.stmt) -> Iterator[tuple[ast.AST, list[ast.stmt]]]:
             return
 
 
-def check_try(
-    node: ast.Try | ast.TryStar, values: dict[str, str], aliases: dict[str, str]
-) -> Iterator[tuple[int, str]]:
+def check_try(node: ast.Try | ast.TryStar, values: Bindings) -> Iterator[tuple[int, str]]:
     paths: list[tuple[ast.AST, list[ast.stmt]]] = [(node, node.body + node.orelse)]
     paths.extend((handler, handler.body) for handler in node.handlers)
-    common: dict[str, str] | None = None
-    cleanup: dict[frozenset[tuple[str, str]], dict[str, str]] = {}
+    common: Bindings | None = None
+    cleanup: dict[frozenset[tuple[str, str | Dynamic]], Bindings] = {}
     for scope, body in paths:
-        bindings = yield from check_block(scope, body, values, aliases)
+        bindings = yield from check_block(scope, body, values)
         if node.finalbody:
             key = frozenset(bindings.items())
             if key not in cleanup:
-                cleanup[key] = yield from check_block(node, node.finalbody, values, bindings)
+                cleanup[key] = yield from check_block(node, node.finalbody, bindings)
             bindings = cleanup[key]
         if any(isinstance(stmt, (ast.Raise, ast.Return, ast.Break, ast.Continue)) for stmt in body):
             continue
         common = bindings if common is None else dict(common.items() & bindings.items())
     if common is not None:
-        aliases.clear()
-        aliases.update(common)
+        values.clear()
+        values.update(common)
 
 
 def check_block(
-    scope: ast.AST, body: list[ast.stmt], inherited: dict[str, str], inherited_aliases: dict[str, str]
-) -> Generator[tuple[int, str], None, dict[str, str]]:
+    scope: ast.AST, body: list[ast.stmt], inherited: Bindings
+) -> Generator[tuple[int, str], None, Bindings]:
     if isinstance(scope, (ast.With, ast.AsyncWith)):
-        values, aliases = inherited, inherited_aliases
+        values = inherited
         for item in scope.items:
             for assignment in context_assignments(item.context_expr):
                 for name, text in assigned_text(assignment.target, assignment.value, values):
                     values[name] = text
-                    aliases.pop(name, None)
             if item.optional_vars is not None:
                 for name in shadowed_names(item.optional_vars):
                     values.pop(name, None)
-                    aliases.pop(name, None)
     else:
-        values, aliases = inherited.copy(), inherited_aliases.copy()
+        values = inherited.copy()
         for name in shadowed_names(scope):
             values.pop(name, None)
-            aliases.pop(name, None)
     for node in body:
-        yield from unchecked_calls(node, aliases)
+        yield from unchecked_calls(node, values)
         if isinstance(node, ast.Assign):
             assigned = dict(pair for target in node.targets for pair in assigned_text(target, node.value, values))
             values.update(assigned)
-            for name in assigned:
-                aliases.pop(name, None)
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
             values[node.target.id] = written_text(node.value, values)
-            aliases.pop(node.target.id, None)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             for alias in node.names:
                 name = alias.asname or alias.name.partition(".")[0]
                 values.pop(name, None)
                 if isinstance(node, ast.Import):
-                    aliases[name] = alias.name if alias.asname else name
-                else:
-                    aliases[name] = f"{node.module}.{alias.name}"
+                    if (alias.name if alias.asname else name) == "json":
+                        values[name] = Dynamic.JSON_MODULE
+                elif node.level == 0 and node.module == "json" and alias.name in {"load", "loads"}:
+                    values[name] = Dynamic.FUNCTION
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-            aliases.pop(node.name, None)
             values.pop(node.name, None)
         elif isinstance(node, (ast.Try, ast.TryStar)):
-            yield from check_try(node, values, aliases)
+            yield from check_try(node, values)
         for operand, local in comparisons(node, values):
             if sum(bool(line.strip()) for line in written_text(operand, local).splitlines()) >= 4:
                 yield operand.lineno, "Record expected output to a file instead of writing four or more lines by hand."
         for child, block in blocks(node):
             method = isinstance(scope, ast.ClassDef) and isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
-            yield from check_block(
-                child, block, inherited if method else values, inherited_aliases if method else aliases
-            )
-    return aliases
+            yield from check_block(child, block, inherited if method else values)
+    return values
 
 
-def unchecked_calls(node: ast.stmt, aliases: dict[str, str]) -> Iterator[tuple[int, str]]:
-    for call, local in expressions(node, aliases):
+def unchecked_calls(node: ast.stmt, values: Bindings) -> Iterator[tuple[int, str]]:
+    for call, local in expressions(node, values):
         if not isinstance(call, ast.Call):
             continue
         target = call.func
@@ -217,9 +227,11 @@ def unchecked_calls(node: ast.stmt, aliases: dict[str, str]) -> Iterator[tuple[i
         if not isinstance(target, ast.Call):
             continue
         match target.func:
-            case ast.Name(id=name) if local.get(name) in {"getattr", "eval", "json.load", "json.loads"}:
+            case ast.Name(id=name) if local.get(name) is Dynamic.FUNCTION:
                 pass
-            case ast.Attribute(value=ast.Name(id=module), attr="load" | "loads") if local.get(module) == "json":
+            case ast.Attribute(value=ast.Name(id=module), attr="load" | "loads") if (
+                local.get(module) is Dynamic.JSON_MODULE
+            ):
                 pass
             case _:
                 continue
@@ -235,7 +247,7 @@ def violations(source: str) -> Iterator[tuple[int, str]]:
         yield token.start[0], "Remove this comment or suppression."
 
     tree = ast.parse(source)
-    yield from dict.fromkeys(check_block(tree, tree.body, {}, {"getattr": "getattr", "eval": "eval"}))
+    yield from dict.fromkeys(check_block(tree, tree.body, {"getattr": Dynamic.FUNCTION, "eval": Dynamic.FUNCTION}))
 
 
 def main(*, staged: bool = False) -> int:

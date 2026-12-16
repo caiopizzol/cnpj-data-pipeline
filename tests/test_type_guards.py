@@ -177,3 +177,14 @@ finally:
     decode(data)()
 """
     assert [line for line, _ in violations(source)] == [6]
+
+
+def test_relative_json_import_shadows_standard_decoder() -> None:
+    source = """from json import loads
+loads(data)()
+from .json import loads
+loads(data)()
+from ..json import load as decode
+decode(file)()
+"""
+    assert [line for line, _ in violations(source)] == [2]

@@ -252,3 +252,60 @@ def test_context_assignment_expressions_update_enclosing_names(statement: str) -
     assert output == expected
 """
     assert [line for line, _ in violations(source)] == [7]
+
+
+def test_unpacking_starred_sources_keeps_only_fixed_positions() -> None:
+    source = r"""expected, *rest = ("a\nb\nc\nd", *items)
+assert result == expected
+*rest, expected = [*items, "a\nb\nc\nd"]
+assert result == expected
+first, expected, last = ("a\nb\nc\nd", *items, "w\nx\ny\nz")
+assert result == first
+assert result == expected
+assert result == last
+"""
+    assert [line for line, _ in violations(source)] == [2, 4, 6, 8]
+
+
+def test_impossible_starred_unpacking_does_not_invent_bindings() -> None:
+    source = r"""first, second, *rest = ("a\nb\nc\nd",)
+assert result == first
+first, second = ("a\nb\nc\nd", *items, 1, 2)
+assert result == first
+"""
+    assert not list(violations(source))
+
+
+def test_try_propagates_shared_text_and_finally_reassignments() -> None:
+    source = r"""try:
+    expected = "a\nb\nc\nd"
+except ValueError:
+    raise
+assert result == expected
+try:
+    expected = "a\nb\nc\nd"
+except ValueError:
+    expected = path.read_text()
+finally:
+    assert result == expected
+assert result == expected
+try:
+    expected = "a\nb\nc\nd"
+finally:
+    expected = path.read_text()
+assert result == expected
+try:
+    run()
+finally:
+    expected = "a\nb\nc\nd"
+assert result == expected
+"""
+    assert [line for line, _ in violations(source)] == [5, 11, 22]
+
+
+def test_context_generator_body_is_deferred() -> None:
+    source = r"""expected = "a\nb\nc\nd"
+with nullcontext((expected := str(x)) for x in range(3)): pass
+assert result == expected
+"""
+    assert [line for line, _ in violations(source)] == [3]
