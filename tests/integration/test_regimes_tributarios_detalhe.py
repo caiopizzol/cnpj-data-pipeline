@@ -43,16 +43,17 @@ class TestRecipeRegimesTributariosDetalhe:
         with test_db.connect().cursor() as cur:
             cur.execute("""
                 SELECT ano, cnpj_da_scp, forma_de_tributacao, quantidade_de_escrituracoes,
-                       razao_social, natureza_juridica, porte, porte_descricao
+                       razao_social, natureza_juridica, natureza_juridica_descricao, porte, porte_descricao
                 FROM regimes_tributarios_detalhe
                 WHERE cnpj_basico = '99000001'
                 ORDER BY cnpj_da_scp
             """)
             rows = cur.fetchall()
 
+        company = ("EMPRESA TESTE MOTIVO 32 LTDA", "2062", "Sociedade Empresária Limitada", "01", "Microempresa")
         assert rows == [
-            (2024, "0", "LUCRO REAL", 1, "EMPRESA TESTE MOTIVO 32 LTDA", "2062", "01", "Microempresa"),
-            (2024, "03477793000122", "LUCRO REAL", 2, "EMPRESA TESTE MOTIVO 32 LTDA", "2062", "01", "Microempresa"),
+            (2024, "0", "LUCRO REAL", 1, *company),
+            (2024, "03477793000122", "LUCRO REAL", 2, *company),
         ]
 
     def test_joins_pipe_delimited_imunes_e_isentas_with_filing_count(self, test_db: Database) -> None:
@@ -101,8 +102,9 @@ class TestRecipeRegimesTributariosDetalhe:
             cur.execute("""
                 SELECT COUNT(*)
                 FROM regimes_tributarios_detalhe d
-                JOIN regimes_tributarios rt USING (ano, cnpj, cnpj_da_scp, forma_de_tributacao)
-                WHERE d.cnpj_basico IS DISTINCT FROM rt.cnpj_basico
+                FULL JOIN regimes_tributarios rt USING (ano, cnpj, cnpj_da_scp, forma_de_tributacao)
+                WHERE d.ano IS NULL OR rt.ano IS NULL
+                   OR d.cnpj_basico IS DISTINCT FROM rt.cnpj_basico
                    OR d.quantidade_de_escrituracoes IS DISTINCT FROM rt.quantidade_de_escrituracoes
             """)
             assert fetch_row(cur)[0] == 0, "a raw regimes_tributarios column was mutated"
