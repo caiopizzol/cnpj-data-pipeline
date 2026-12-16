@@ -6,7 +6,7 @@ from unittest.mock import patch
 import polars as pl
 import pytest
 
-from config import Config
+from config import Config, LoadingStrategy, OutputFormat
 from database import Database
 from downloader import RemoteFile
 from main import main
@@ -21,7 +21,7 @@ ARCHIVES = {
 
 @pytest.mark.parametrize("output", ["postgres", "parquet"])
 def test_ecf_refresh_replays_restored_version_and_rejects_missing_archive(
-    output: str, tmp_path: Path, empty_db: Database, monkeypatch: pytest.MonkeyPatch
+    output: OutputFormat, tmp_path: Path, empty_db: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--ecf"])
     cfg = Config(
@@ -29,6 +29,7 @@ def test_ecf_refresh_replays_restored_version_and_rejects_missing_archive(
         temp_dir=str(tmp_path / "cache"),
         parquet_output_dir=str(tmp_path),
         output_format=output,
+        process_workers=2,
         parquet_typed_output=True,
         loading_strategy="replace",
     )
@@ -54,7 +55,6 @@ def test_ecf_refresh_replays_restored_version_and_rejects_missing_archive(
             )
             return [path]
 
-        cfg.process_workers = 2
         with (
             patch("main.Downloader.get_directory_file_metadata", return_value=entries),
             patch("main.Downloader._download_and_extract", side_effect=download),
@@ -85,7 +85,7 @@ def test_ecf_refresh_replays_restored_version_and_rejects_missing_archive(
 
 @pytest.mark.parametrize("strategy,workers", [("upsert", 1), ("replace", 2)])
 def test_ecf_publishes_only_complete_snapshots(
-    strategy: str, workers: int, tmp_path: Path, empty_db: Database, monkeypatch: pytest.MonkeyPatch
+    strategy: LoadingStrategy, workers: int, tmp_path: Path, empty_db: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--ecf"])
     cfg = Config(
@@ -113,6 +113,8 @@ def test_ecf_publishes_only_complete_snapshots(
                 rows += "2023,00000005000100,0,LUCRO REAL,2\n"
             if index == 3 and release == "empty":
                 rows = ""
+            if index == 3 and release == "empty-archive":
+                return []
             if index == 3 and release == "broken":
                 raise ValueError("last archive is corrupt")
             path.write_text("ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n" + rows)
@@ -150,7 +152,7 @@ def test_ecf_publishes_only_complete_snapshots(
     ):
         main(cfg)
         downloads.assert_not_called()
-    for invalid in ["conflict", "broken", "empty"]:
+    for invalid in ["conflict", "broken", "empty", "empty-archive"]:
         with pytest.raises(SystemExit) as error:
             load(invalid)
         assert error.value.code == 1

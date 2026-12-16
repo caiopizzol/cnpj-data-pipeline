@@ -5,6 +5,7 @@ import sys
 import time
 import zipfile
 from collections.abc import Generator, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import TypeVar
 from unittest.mock import MagicMock, patch
@@ -13,7 +14,7 @@ import msgspec
 import polars as pl
 import pytest
 
-from config import Config
+from config import Config, ParquetOutput, PostgresOutput
 from database import Database
 from downloader import Downloader, RemoteFile
 from main import (
@@ -164,7 +165,7 @@ class TestMain:
     ) -> None:
         """A run already holding TEMP_DIR makes a second run exit before touching downloads or the database."""
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg.output_format = "postgres"
+        cfg = replace(cfg, output_format="postgres")
 
         with run_lock(cfg.temp_dir), pytest.raises(SystemExit) as exc_info:
             main(cfg=cfg)
@@ -202,20 +203,37 @@ class TestMain:
         with pytest.raises(OSError, match="No locks available"), run_lock(cfg.temp_dir):
             pass
 
-    @patch("main.Downloader")
-    @patch("main.parse_args")
-    def test_missing_database_url_exits(
-        self, mock_args: MagicMock, mock_downloader_cls: MagicMock, cfg: Config
+    @pytest.mark.parametrize(
+        "setting,value",
+        [
+            ("DATABASE_URL", ""),
+            ("DATABASE_URL", "  "),
+            ("RETRY_ATTEMPTS", "0"),
+            ("RETRY_ATTEMPTS", "-1"),
+            ("PARQUET_OUTPUT_DIR", "  "),
+        ],
+    )
+    def test_invalid_destination_exits_before_loading(
+        self, setting: str, value: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """Missing DATABASE_URL should exit with code 1."""
-        mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg.output_format = "postgres"
-        cfg.database_url = ""
-
-        with pytest.raises(SystemExit) as exc_info:
-            main(cfg=cfg)
-
-        assert exc_info.value.code == 1
+        env = {
+            "TEMP_DIR": str(tmp_path),
+            "OUTPUT_FORMAT": "parquet" if setting == "PARQUET_OUTPUT_DIR" else "postgres",
+            "DATABASE_URL": "postgresql://test",
+            setting: value,
+        }
+        with (
+            patch.dict("os.environ", env, clear=True),
+            patch("sys.argv", ["cnpj-pipeline"]),
+            patch("main.Downloader", spec_set=True) as downloader,
+            patch("database.Database") as database,
+            pytest.raises(SystemExit) as error,
+        ):
+            main()
+        assert error.value.code == 1
+        assert setting in caplog.text
+        database.assert_not_called()
+        mock_member(mock_member(downloader, "return_value"), "get_latest_directory").assert_not_called()
 
     @patch("database.Database")
     @patch("main.Downloader")
@@ -225,8 +243,7 @@ class TestMain:
     ) -> None:
         """Invalid --month should exit with code 1."""
         mock_args.return_value = MagicMock(list=False, month="2099-01", force=False)
-        cfg.output_format = "postgres"
-        cfg.database_url = "postgresql://test"
+        cfg = replace(cfg, output_format="postgres", database_url="postgresql://test")
         mock_downloader = MagicMock(spec_set=Downloader)
         mock_member(mock_downloader, "get_available_directories").return_value = ["2024-01", "2024-02"]
         mock_downloader_cls.return_value = mock_downloader
@@ -244,10 +261,9 @@ class TestMain:
     ) -> None:
         """--force should call clear_processed_files before processing."""
         mock_args.return_value = MagicMock(list=False, month=None, force=True)
-        cfg.output_format = "postgres"
-        cfg.database_url = "postgresql://test"
-        cfg.batch_size = 500000
-        cfg.keep_files = False
+        cfg = replace(
+            cfg, output_format="postgres", database_url="postgresql://test", batch_size=500000, keep_files=False
+        )
 
         mock_downloader = MagicMock(spec_set=Downloader)
         mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
@@ -271,8 +287,7 @@ class TestMain:
     ) -> None:
         """When all files are processed, should return without downloading."""
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg.output_format = "postgres"
-        cfg.database_url = "postgresql://test"
+        cfg = replace(cfg, output_format="postgres", database_url="postgresql://test")
 
         mock_downloader = MagicMock(spec_set=Downloader)
         mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
@@ -302,12 +317,15 @@ class TestMain:
     ) -> None:
         """A failed mark_processed skips the explicit unlink; cleanup is mocked here."""
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg.output_format = "postgres"
-        cfg.database_url = "postgresql://test"
-        cfg.batch_size = 500000
-        cfg.keep_files = False
-        cfg.process_workers = 1
-        cfg.loading_strategy = "upsert"
+        cfg = replace(
+            cfg,
+            output_format="postgres",
+            database_url="postgresql://test",
+            batch_size=500000,
+            keep_files=False,
+            process_workers=1,
+            loading_strategy="upsert",
+        )
 
         csv_file = tmp_path / "CNAECSV.D51213"
         csv_file.write_text("data")
@@ -342,8 +360,7 @@ class TestMain:
     ) -> None:
         """disconnect and cleanup should always be called, even on error."""
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg.output_format = "postgres"
-        cfg.database_url = "postgresql://test"
+        cfg = replace(cfg, output_format="postgres", database_url="postgresql://test")
 
         mock_downloader = MagicMock(spec_set=Downloader)
         mock_member(mock_downloader, "get_latest_directory").side_effect = Exception("network error")
@@ -375,12 +392,15 @@ class TestParquetOutput:
     ) -> None:
         """Parquet mode should write parquet files and manifest without touching database."""
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg.output_format = "parquet"
-        cfg.post_file_command = ""
-        cfg.parquet_output_dir = str(tmp_path / "parquet")
-        cfg.batch_size = 500000
-        cfg.keep_files = False
-        cfg.process_workers = 1
+        cfg = replace(
+            cfg,
+            output_format="parquet",
+            post_file_command="",
+            parquet_output_dir=str(tmp_path / "parquet"),
+            batch_size=500000,
+            keep_files=False,
+            process_workers=1,
+        )
 
         csv_file = tmp_path / "CNAECSV.D51213"
         csv_file.write_text("data")
@@ -415,13 +435,16 @@ class TestParquetOutput:
     ) -> None:
         """Parquet mode should work without DATABASE_URL."""
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg.output_format = "parquet"
-        cfg.post_file_command = ""
-        cfg.database_url = ""
-        cfg.parquet_output_dir = str(tmp_path / "parquet")
-        cfg.batch_size = 500000
-        cfg.keep_files = True
-        cfg.process_workers = 1
+        cfg = replace(
+            cfg,
+            output_format="parquet",
+            post_file_command="",
+            database_url="",
+            parquet_output_dir=str(tmp_path / "parquet"),
+            batch_size=500000,
+            keep_files=True,
+            process_workers=1,
+        )
 
         mock_downloader = MagicMock(spec_set=Downloader)
         mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
@@ -448,12 +471,15 @@ class TestParquetOutput:
     ) -> None:
         """Estabelecimentos should be written to a single file."""
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg.output_format = "parquet"
-        cfg.post_file_command = ""
-        cfg.parquet_output_dir = str(tmp_path / "parquet")
-        cfg.batch_size = 500000
-        cfg.keep_files = True
-        cfg.process_workers = 1
+        cfg = replace(
+            cfg,
+            output_format="parquet",
+            post_file_command="",
+            parquet_output_dir=str(tmp_path / "parquet"),
+            batch_size=500000,
+            keep_files=True,
+            process_workers=1,
+        )
 
         mock_downloader = MagicMock(spec_set=Downloader)
         mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
@@ -484,9 +510,7 @@ class TestParquetOutput:
     ) -> None:
         """Parquet mode should always call downloader.cleanup on error."""
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg.output_format = "parquet"
-        cfg.post_file_command = ""
-        cfg.parquet_output_dir = str(tmp_path / "parquet")
+        cfg = replace(cfg, output_format="parquet", post_file_command="", parquet_output_dir=str(tmp_path / "parquet"))
 
         mock_downloader = MagicMock(spec_set=Downloader)
         mock_member(mock_downloader, "get_latest_directory").side_effect = Exception("network error")
@@ -512,12 +536,15 @@ class TestParquetOutput:
     ) -> None:
         """POST_FILE_COMMAND should run once per table after all its files are processed."""
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg.output_format = "parquet"
-        cfg.post_file_command = "echo"
-        cfg.parquet_output_dir = str(tmp_path / "parquet")
-        cfg.batch_size = 500000
-        cfg.keep_files = True
-        cfg.process_workers = 1
+        cfg = replace(
+            cfg,
+            output_format="parquet",
+            post_file_command="echo",
+            parquet_output_dir=str(tmp_path / "parquet"),
+            batch_size=500000,
+            keep_files=True,
+            process_workers=1,
+        )
 
         csv_file = tmp_path / "CNAECSV.D51213"
         csv_file.write_text("data")
@@ -560,14 +587,15 @@ class TestPgWorker:
         mock_db_cls.return_value = mock_db
 
         cfg = Config(database_url="postgresql://test")
-        cfg.database_url = "postgresql://test"
-        cfg.loading_strategy = "upsert"
-        cfg.batch_size = 500000
-        cfg.keep_files = False
+        cfg = replace(
+            cfg, database_url="postgresql://test", loading_strategy="upsert", batch_size=500000, keep_files=False
+        )
 
         mock_process_file.return_value = iter([(pl.DataFrame({"codigo": ["001"]}), "cnaes", ["codigo"])])
 
-        pg_worker("Cnaes.zip", "2024-01", mock_downloader, cfg)
+        output = cfg.destination()
+        assert isinstance(output, PostgresOutput)
+        pg_worker("Cnaes.zip", "2024-01", mock_downloader, output)
 
         mock_member(mock_db, "bulk_upsert").assert_called_once()
         mock_member(mock_db, "mark_processed").assert_called_once_with("2024-01", "Cnaes.zip")
@@ -590,14 +618,15 @@ class TestPgWorker:
         mock_db_cls.return_value = mock_db
 
         cfg = Config(database_url="postgresql://test")
-        cfg.database_url = "postgresql://test"
-        cfg.loading_strategy = "replace"
-        cfg.batch_size = 500000
-        cfg.keep_files = False
+        cfg = replace(
+            cfg, database_url="postgresql://test", loading_strategy="replace", batch_size=500000, keep_files=False
+        )
 
         mock_process_file.return_value = iter([(pl.DataFrame({"codigo": ["001"]}), "cnaes", ["codigo"])])
 
-        pg_worker("Cnaes.zip", "2024-01", mock_downloader, cfg)
+        output = cfg.destination()
+        assert isinstance(output, PostgresOutput)
+        pg_worker("Cnaes.zip", "2024-01", mock_downloader, output)
 
         mock_member(mock_db, "bulk_insert").assert_called_once()
         mock_member(mock_db, "bulk_upsert").assert_not_called()
@@ -618,16 +647,21 @@ class TestPgWorker:
         mock_db_cls.return_value = mock_db
 
         cfg = Config(database_url="postgresql://test")
-        cfg.database_url = "postgresql://test"
-        cfg.loading_strategy = "replace"
-        cfg.batch_size = 500000
-        cfg.keep_files = False
-        cfg.retry_attempts = 3
-        cfg.retry_delay = 5
+        cfg = replace(
+            cfg,
+            database_url="postgresql://test",
+            loading_strategy="replace",
+            batch_size=500000,
+            keep_files=False,
+            retry_attempts=3,
+            retry_delay=5,
+        )
 
         mock_process_file.return_value = iter([(pl.DataFrame({"codigo": ["001"]}), "cnaes", ["codigo"])])
 
-        pg_worker("Cnaes.zip", "2024-01", mock_downloader, cfg, pre_truncated={"cnaes"})
+        output = cfg.destination()
+        assert isinstance(output, PostgresOutput)
+        pg_worker("Cnaes.zip", "2024-01", mock_downloader, output, pre_truncated={"cnaes"})
 
         mock_db_cls.assert_called_once_with("postgresql://test", pre_truncated={"cnaes"}, retry_attempts=3)
 
@@ -641,10 +675,12 @@ class TestPgWorker:
         mock_db_cls.return_value = mock_db
 
         cfg = Config(database_url="postgresql://test")
-        cfg.database_url = "postgresql://test"
+        cfg = replace(cfg, database_url="postgresql://test")
 
         with pytest.raises(Exception, match="download failed"):
-            pg_worker("Cnaes.zip", "2024-01", mock_downloader, cfg)
+            output = cfg.destination()
+            assert isinstance(output, PostgresOutput)
+            pg_worker("Cnaes.zip", "2024-01", mock_downloader, output)
 
         mock_member(mock_db, "disconnect").assert_called_once()
 
@@ -663,12 +699,13 @@ class TestParquetWorker:
         mock_parquet = MagicMock(spec_set=ParquetWriter)
 
         cfg = Config(database_url="postgresql://test")
-        cfg.batch_size = 500000
-        cfg.keep_files = False
+        cfg = replace(cfg, batch_size=500000, keep_files=False)
 
         mock_process_file.return_value = iter([(pl.DataFrame({"codigo": ["001"]}), "cnaes", ["codigo"])])
 
-        parquet_worker("Cnaes.zip", "2024-01", mock_downloader, mock_parquet, cfg)
+        output = replace(cfg, output_format="parquet").destination()
+        assert isinstance(output, ParquetOutput)
+        parquet_worker("Cnaes.zip", "2024-01", mock_downloader, mock_parquet, output)
 
         mock_member(mock_parquet, "write_batch").assert_called_once()
         assert not csv_file.exists()
@@ -684,12 +721,13 @@ class TestParquetWorker:
         mock_parquet = MagicMock(spec_set=ParquetWriter)
 
         cfg = Config(database_url="postgresql://test")
-        cfg.batch_size = 500000
-        cfg.keep_files = True
+        cfg = replace(cfg, batch_size=500000, keep_files=True)
 
         mock_process_file.return_value = iter([(pl.DataFrame({"codigo": ["001"]}), "cnaes", ["codigo"])])
 
-        parquet_worker("Cnaes.zip", "2024-01", mock_downloader, mock_parquet, cfg)
+        output = replace(cfg, output_format="parquet").destination()
+        assert isinstance(output, ParquetOutput)
+        parquet_worker("Cnaes.zip", "2024-01", mock_downloader, mock_parquet, output)
 
         assert csv_file.exists()
 
@@ -710,12 +748,15 @@ class TestParallelProcessing:
     ) -> None:
         """With workers > 1 in parquet mode, files should still be processed correctly."""
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg.output_format = "parquet"
-        cfg.post_file_command = ""
-        cfg.parquet_output_dir = str(tmp_path / "parquet")
-        cfg.batch_size = 500000
-        cfg.keep_files = False
-        cfg.process_workers = 2
+        cfg = replace(
+            cfg,
+            output_format="parquet",
+            post_file_command="",
+            parquet_output_dir=str(tmp_path / "parquet"),
+            batch_size=500000,
+            keep_files=False,
+            process_workers=2,
+        )
 
         csv_file = tmp_path / "CNAECSV.D51213"
         csv_file.write_text("data")
@@ -749,12 +790,15 @@ class TestParallelProcessing:
     ) -> None:
         """With workers > 1 in postgres mode, pg_worker should be submitted to executor."""
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg.output_format = "postgres"
-        cfg.database_url = "postgresql://test"
-        cfg.batch_size = 500000
-        cfg.keep_files = False
-        cfg.process_workers = 2
-        cfg.loading_strategy = "upsert"
+        cfg = replace(
+            cfg,
+            output_format="postgres",
+            database_url="postgresql://test",
+            batch_size=500000,
+            keep_files=False,
+            process_workers=2,
+            loading_strategy="upsert",
+        )
 
         mock_downloader = MagicMock(spec_set=Downloader)
         mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
@@ -785,12 +829,15 @@ class TestParallelProcessing:
     ) -> None:
         """A failing worker aborts the pipeline after the current group finishes."""
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg.output_format = "postgres"
-        cfg.database_url = "postgresql://test"
-        cfg.batch_size = 500000
-        cfg.keep_files = False
-        cfg.process_workers = 2
-        cfg.loading_strategy = "upsert"
+        cfg = replace(
+            cfg,
+            output_format="postgres",
+            database_url="postgresql://test",
+            batch_size=500000,
+            keep_files=False,
+            process_workers=2,
+            loading_strategy="upsert",
+        )
 
         mock_downloader = MagicMock(spec_set=Downloader)
         mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
@@ -824,12 +871,15 @@ class TestPreTruncation:
     ) -> None:
         """With workers > 1 and replace strategy, tables should be truncated before workers."""
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg.output_format = "postgres"
-        cfg.database_url = "postgresql://test"
-        cfg.batch_size = 500000
-        cfg.keep_files = False
-        cfg.process_workers = 2
-        cfg.loading_strategy = "replace"
+        cfg = replace(
+            cfg,
+            output_format="postgres",
+            database_url="postgresql://test",
+            batch_size=500000,
+            keep_files=False,
+            process_workers=2,
+            loading_strategy="replace",
+        )
 
         mock_downloader = MagicMock(spec_set=Downloader)
         mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
@@ -864,12 +914,15 @@ class TestPreTruncation:
     ) -> None:
         """With workers > 1 and upsert strategy, tables should NOT be truncated."""
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg.output_format = "postgres"
-        cfg.database_url = "postgresql://test"
-        cfg.batch_size = 500000
-        cfg.keep_files = False
-        cfg.process_workers = 2
-        cfg.loading_strategy = "upsert"
+        cfg = replace(
+            cfg,
+            output_format="postgres",
+            database_url="postgresql://test",
+            batch_size=500000,
+            keep_files=False,
+            process_workers=2,
+            loading_strategy="upsert",
+        )
 
         mock_downloader = MagicMock(spec_set=Downloader)
         mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
@@ -912,12 +965,15 @@ class TestParquetResume:
         create_existing_export(parquet_dir)
 
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg.output_format = "parquet"
-        cfg.post_file_command = ""
-        cfg.parquet_output_dir = str(parquet_dir)
-        cfg.batch_size = 500000
-        cfg.keep_files = False
-        cfg.process_workers = 1
+        cfg = replace(
+            cfg,
+            output_format="parquet",
+            post_file_command="",
+            parquet_output_dir=str(parquet_dir),
+            batch_size=500000,
+            keep_files=False,
+            process_workers=1,
+        )
 
         mock_downloader = MagicMock(spec_set=Downloader)
         mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
@@ -946,12 +1002,15 @@ class TestParquetResume:
         create_existing_export(parquet_dir)
 
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg.output_format = "parquet"
-        cfg.post_file_command = ""
-        cfg.parquet_output_dir = str(parquet_dir)
-        cfg.batch_size = 500000
-        cfg.keep_files = True
-        cfg.process_workers = 1
+        cfg = replace(
+            cfg,
+            output_format="parquet",
+            post_file_command="",
+            parquet_output_dir=str(parquet_dir),
+            batch_size=500000,
+            keep_files=True,
+            process_workers=1,
+        )
 
         csv_file = tmp_path / "MOTICSV.D51213"
         csv_file.write_text("data")
@@ -984,12 +1043,15 @@ class TestParquetResume:
     ) -> None:
         """Parallel parquet worker failure should abort the pipeline."""
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg.output_format = "parquet"
-        cfg.post_file_command = ""
-        cfg.parquet_output_dir = str(tmp_path / "parquet")
-        cfg.batch_size = 500000
-        cfg.keep_files = False
-        cfg.process_workers = 2
+        cfg = replace(
+            cfg,
+            output_format="parquet",
+            post_file_command="",
+            parquet_output_dir=str(tmp_path / "parquet"),
+            batch_size=500000,
+            keep_files=False,
+            process_workers=2,
+        )
 
         mock_downloader = MagicMock(spec_set=Downloader)
         mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
@@ -1004,9 +1066,7 @@ class TestParquetResume:
 
 @pytest.mark.parametrize("workers", [1, 2])
 def test_parquet_write_failure_stops_export(workers: int, cfg: Config, tmp_path: Path) -> None:
-    cfg.output_format = "parquet"
-    cfg.process_workers = workers
-    cfg.post_file_command = "publish"
+    cfg = replace(cfg, output_format="parquet", process_workers=workers, post_file_command="publish")
     source = tmp_path / "CNAECSV.csv"
     source.write_text("0111301;Cultivo de arroz\n", encoding="ISO-8859-1")
 
@@ -1043,9 +1103,7 @@ def test_parquet_write_failure_stops_export(workers: int, cfg: Config, tmp_path:
 @pytest.mark.parametrize("workers", [1, 2])
 def test_empty_parquet_input_does_not_publish_a_file(workers: int, cfg: Config, tmp_path: Path) -> None:
     """An empty source must not be published as a complete export."""
-    cfg.output_format = "parquet"
-    cfg.process_workers = workers
-    cfg.post_file_command = "publish"
+    cfg = replace(cfg, output_format="parquet", process_workers=workers, post_file_command="publish")
     source = tmp_path / "CNAECSV.csv"
     source.write_text("", encoding="ISO-8859-1")
 
@@ -1073,7 +1131,7 @@ def test_empty_parquet_input_does_not_publish_a_file(workers: int, cfg: Config, 
 
 @pytest.mark.parametrize("keep_files", [False, True])
 def test_postgres_marks_success_before_optional_cleanup(keep_files: bool, cfg: Config, tmp_path: Path) -> None:
-    cfg.keep_files = keep_files
+    cfg = replace(cfg, keep_files=keep_files)
     source = tmp_path / "CNAECSV.csv"
     source.write_text("0111301;Cultivo de arroz\n", encoding="ISO-8859-1")
     downloader = MagicMock(spec_set=Downloader)
@@ -1088,7 +1146,9 @@ def test_postgres_marks_success_before_optional_cleanup(keep_files: bool, cfg: C
             mock_member(db, "bulk_upsert").assert_called_once()
 
         mock_member(db, "mark_processed").side_effect = mark_processed
-        pg_worker("Cnaes.zip", "2024-01", downloader, cfg)
+        output = cfg.destination()
+        assert isinstance(output, PostgresOutput)
+        pg_worker("Cnaes.zip", "2024-01", downloader, output)
 
         mock_member(db, "mark_processed").assert_called_once()
         mock_member(db, "disconnect").assert_called_once()
@@ -1097,8 +1157,7 @@ def test_postgres_marks_success_before_optional_cleanup(keep_files: bool, cfg: C
 
 @pytest.mark.parametrize("workers", [1, 2])
 def test_parquet_retry_after_later_shard_failure(workers: int, cfg: Config, tmp_path: Path) -> None:
-    cfg.output_format = "parquet"
-    cfg.process_workers = workers
+    cfg = replace(cfg, output_format="parquet", process_workers=workers)
     source = tmp_path / "CNAECSV.csv"
 
     def extracted(*args: str) -> Iterator[Path]:
@@ -1139,7 +1198,7 @@ def test_parquet_retry_after_later_shard_failure(workers: int, cfg: Config, tmp_
 
 
 def test_resumed_manifest_includes_existing_and_new_tables(cfg: Config, tmp_path: Path) -> None:
-    cfg.output_format = "parquet"
+    cfg = replace(cfg, output_format="parquet")
     output = Path(cfg.parquet_output_dir)
     output.mkdir()
     create_existing_export(output)
@@ -1167,7 +1226,7 @@ def test_resumed_manifest_includes_existing_and_new_tables(cfg: Config, tmp_path
 
 
 def test_parquet_resume_rejects_unreadable_file(cfg: Config) -> None:
-    cfg.output_format = "parquet"
+    cfg = replace(cfg, output_format="parquet")
     output = Path(cfg.parquet_output_dir)
     output.mkdir()
     (output / "cnaes.parquet").write_bytes(b"truncated")
@@ -1188,10 +1247,12 @@ def test_parquet_resume_rejects_unreadable_file(cfg: Config) -> None:
 
 
 @pytest.mark.parametrize("workers", [1, 2])
-def test_empty_postgres_source_is_not_marked(workers: int, cfg: Config, tmp_path: Path) -> None:
-    cfg.process_workers = workers
+@pytest.mark.parametrize("empty_archive", [False, True])
+def test_empty_postgres_source_is_not_marked(workers: int, empty_archive: bool, cfg: Config, tmp_path: Path) -> None:
+    cfg = replace(cfg, process_workers=workers)
     source = tmp_path / "CNAECSV.csv"
     source.write_text("")
+    paths = [] if empty_archive else [source]
     with (
         patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False)),
         patch("main.Downloader", spec_set=True) as dl_cls,
@@ -1200,8 +1261,8 @@ def test_empty_postgres_source_is_not_marked(workers: int, cfg: Config, tmp_path
         dl = mock_member(dl_cls, "return_value")
         mock_member(dl, "get_latest_directory").return_value = "2024-01"
         mock_member(dl, "get_directory_files").return_value = ["Cnaes.zip"]
-        mock_member(dl, "download_file").return_value = [source]
-        mock_member(dl, "download_archives").return_value = downloads([([source], "Cnaes.zip")])
+        mock_member(dl, "download_file").return_value = paths
+        mock_member(dl, "download_archives").return_value = downloads([(paths, "Cnaes.zip")])
         db = mock_member(db_cls, "return_value")
         mock_member(db, "get_processed_files").return_value = []
         with pytest.raises(SystemExit) as error:
@@ -1217,7 +1278,7 @@ def test_empty_postgres_source_is_not_marked(workers: int, cfg: Config, tmp_path
 def test_parquet_resume_rejects_incompatible_output_before_processing(
     mismatch: str, cfg: Config, caplog: pytest.LogCaptureFixture
 ) -> None:
-    cfg.output_format = "parquet"
+    cfg = replace(cfg, output_format="parquet")
     output = Path(cfg.parquet_output_dir)
     output.mkdir()
     existing = output / "empresas.parquet"
@@ -1256,7 +1317,7 @@ def test_parquet_resume_rejects_incompatible_output_before_processing(
 
 @pytest.mark.parametrize("output_format", ["postgres", "parquet"])
 def test_reports_unsupported_source_archives(cfg: Config, caplog: pytest.LogCaptureFixture, output_format: str) -> None:
-    cfg.output_format = output_format
+    cfg = replace(cfg, output_format=output_format)
     with (
         patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False)),
         patch("main.Downloader", spec_set=True) as downloader_cls,
@@ -1273,8 +1334,7 @@ def test_reports_unsupported_source_archives(cfg: Config, caplog: pytest.LogCapt
 
 def test_failed_load_waits_for_in_flight_downloads_before_releasing_the_lock(cfg: Config) -> None:
     """A load failure must not release TEMP_DIR while another download is still writing to it."""
-    cfg.output_format = "postgres"
-    cfg.download_workers = 2
+    cfg = replace(cfg, output_format="postgres", download_workers=2)
     finished: list[str] = []
 
     def stream(self: Downloader, url: str, filename: str, zip_path: Path, part_path: Path) -> None:
@@ -1364,10 +1424,9 @@ class TestEcfMode:
         tmp_path: Path,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        cfg.output_format = "postgres"
-        cfg.loading_strategy = strategy
-        cfg.process_workers = workers
-        cfg.keep_files = False
+        cfg = replace(
+            cfg, output_format="postgres", loading_strategy=strategy, process_workers=workers, keep_files=False
+        )
 
         csv_path = tmp_path / "Lucro Real.csv"
         csv_path.write_text(
@@ -1416,7 +1475,7 @@ class TestEcfMode:
         assert staged[0]["cnpj_basico"].to_list() == ["00000049"]
 
     def test_ecf_exits_when_no_ecf_archives_are_found(self, cfg: Config) -> None:
-        cfg.output_format = "parquet"
+        cfg = replace(cfg, output_format="parquet")
         with (
             patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False, ecf=True)),
             patch("main.Downloader", spec_set=True) as mock_downloader_cls,
@@ -1435,10 +1494,7 @@ class TestEcfMode:
     def test_ecf_parquet_writes_isolated_manifest_and_preserves_monthly_manifest(
         self, cfg: Config, tmp_path: Path
     ) -> None:
-        cfg.output_format = "parquet"
-        cfg.parquet_typed_output = True
-        cfg.process_workers = 1
-        cfg.keep_files = False
+        cfg = replace(cfg, output_format="parquet", parquet_typed_output=True, process_workers=1, keep_files=False)
 
         output = Path(cfg.parquet_output_dir)
         monthly = ParquetWriter(output, source_month="2024-11", typed=True)
@@ -1540,11 +1596,14 @@ class TestEcfMode:
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                cfg.base_url = f"http://127.0.0.1:{server.server_port}"
-                cfg.output_format = "parquet"
-                cfg.parquet_typed_output = True
-                cfg.keep_files = True
-                cfg.process_workers = 1
+                cfg = replace(
+                    cfg,
+                    base_url=f"http://127.0.0.1:{server.server_port}",
+                    output_format="parquet",
+                    parquet_typed_output=True,
+                    keep_files=True,
+                    process_workers=1,
+                )
 
                 with patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False, ecf=True)):
                     main(cfg=cfg)
@@ -1582,8 +1641,7 @@ class TestEcfMode:
     def test_ecf_postgres_recognizes_updated_etag_with_new_tracking_directory(
         self, cfg: Config, tmp_path: Path
     ) -> None:
-        cfg.output_format = "postgres"
-        cfg.process_workers = 1
+        cfg = replace(cfg, output_format="postgres", process_workers=1)
         csv_path = tmp_path / "Lucro Real.csv"
         csv_path.write_text(
             "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n"
@@ -1628,9 +1686,7 @@ class TestEcfMode:
 
 @pytest.mark.parametrize("output_format", ["postgres", "parquet"])
 def test_monthly_run_excludes_ecf_before_replace_and_export(cfg: Config, output_format: str) -> None:
-    cfg.output_format = output_format
-    cfg.loading_strategy = "replace"
-    cfg.process_workers = 2
+    cfg = replace(cfg, output_format=output_format, loading_strategy="replace", process_workers=2)
     with (
         patch("sys.argv", ["cnpj-pipeline"]),
         patch("main.Downloader", spec_set=True) as downloader,
@@ -1656,8 +1712,7 @@ def test_ecf_tracking_includes_files_without_version_metadata() -> None:
 
 @pytest.mark.parametrize("output_format", ["postgres", "parquet"])
 def test_incomplete_ecf_listing_stops_before_force_or_replace(cfg: Config, output_format: str) -> None:
-    cfg.output_format = output_format
-    cfg.loading_strategy = "replace"
+    cfg = replace(cfg, output_format=output_format, loading_strategy="replace")
     with (
         patch("sys.argv", ["cnpj-pipeline", "--ecf", "--force"]),
         patch("main.Downloader", spec_set=True) as downloader,
@@ -1680,8 +1735,7 @@ def test_incomplete_ecf_listing_stops_before_force_or_replace(cfg: Config, outpu
 
 @pytest.mark.parametrize("typed", [False, True])
 def test_truncated_ecf_row_preserves_previous_export(cfg: Config, tmp_path: Path, typed: bool) -> None:
-    cfg.output_format = "parquet"
-    cfg.parquet_typed_output = typed
+    cfg = replace(cfg, output_format="parquet", parquet_typed_output=typed)
     archive = "entidades-lucro-real.zip"
     csv = tmp_path / "Lucro Real.csv"
     header = "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n"
@@ -1710,7 +1764,7 @@ def test_truncated_ecf_row_preserves_previous_export(cfg: Config, tmp_path: Path
 
 
 def test_missing_output_writer_fails_before_processing(cfg: Config, caplog: pytest.LogCaptureFixture) -> None:
-    cfg.output_format = "parquet"
+    cfg = replace(cfg, output_format="parquet")
     with (
         patch("sys.argv", ["cnpj-pipeline"]),
         patch.object(Downloader, "get_latest_directory", return_value="2026-12"),
@@ -1723,3 +1777,42 @@ def test_missing_output_writer_fails_before_processing(cfg: Config, caplog: pyte
     assert error.value.code == 1
     assert "No output selected" in caplog.text
     postgres.assert_not_called()
+
+
+def test_worker_cannot_complete_a_zip_without_members(cfg: Config) -> None:
+    source = MagicMock(spec_set=Downloader)
+    mock_member(source, "download_file").return_value = []
+    output = cfg.destination()
+    assert isinstance(output, PostgresOutput)
+    with patch("database.Database", spec_set=True) as database:
+        with pytest.raises(ValueError, match="No recognized source files"):
+            pg_worker("Cnaes.zip", "2024-01", source, output)
+        mock_member(mock_member(database, "return_value"), "mark_processed").assert_not_called()
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize("cached_zip", [False, True])
+def test_parquet_reports_empty_archive_without_publishing(
+    workers: int, cached_zip: bool, cfg: Config, caplog: pytest.LogCaptureFixture
+) -> None:
+    cfg = replace(cfg, output_format="parquet", process_workers=workers, keep_files=True)
+    archive = Path(cfg.temp_dir) / "2024-01.Cnaes.zip"
+    if cached_zip:
+        with zipfile.ZipFile(archive, "w") as source:
+            source.writestr("notes.txt", "No CSV here")
+    with (
+        patch("sys.argv", ["cnpj-pipeline"]),
+        patch.object(Downloader, "get_latest_directory", return_value="2024-01"),
+        patch.object(Downloader, "get_directory_files", return_value=["Cnaes.zip"]),
+        pytest.raises(SystemExit) as error,
+    ):
+        if cached_zip:
+            main(cfg)
+        else:
+            with patch.object(Downloader, "_download_and_extract", return_value=[]):
+                main(cfg)
+    assert error.value.code == 1
+    assert "No recognized source files" in caplog.text
+    assert "Cnaes.zip" in caplog.text
+    assert not archive.exists()
+    assert not (Path(cfg.parquet_output_dir) / "manifest.json").exists()

@@ -6,6 +6,7 @@ import time
 import zipfile
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import TypedDict
@@ -180,7 +181,8 @@ class TestGetAvailableDirectories:
 
     def test_propfind_uses_metadata_read_timeout(self, downloader: DownloadProbe, config: Config) -> None:
         """Discovery calls should keep the longer metadata read timeout."""
-        config.stall_timeout = 2
+        config = replace(config, stall_timeout=2)
+        downloader.config = config
         xml = _webdav_xml(["/public.php/webdav/", "/public.php/webdav/2024-03/"])
         with patch("requests.request") as mock_req:
             mock_req.return_value = MagicMock(content=xml, status_code=207)
@@ -356,7 +358,8 @@ class TestDownloadAndExtract:
         self, downloader: DownloadProbe, config: Config, tmp_path: Path
     ) -> None:
         """Streaming data requests should use stall_timeout as the read timeout."""
-        config.stall_timeout = 7
+        config = replace(config, stall_timeout=7)
+        downloader.config = config
         zip_content = _create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test"})
 
         with patch("requests.get") as mock_get:
@@ -378,8 +381,7 @@ class TestDownloadAndExtract:
         caplog: pytest.LogCaptureFixture,
     ) -> None:
         """A stalled stream should retry from the bytes already saved in .part."""
-        downloader.config.keep_files = True
-        downloader.config.stall_timeout = 7
+        downloader.config = replace(downloader.config, keep_files=True, stall_timeout=7)
         caplog.set_level(logging.WARNING, logger="downloader")
         zip_content = _create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test"})
         split_at = len(zip_content) // 2
@@ -412,8 +414,7 @@ class TestDownloadAndExtract:
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A final stalled attempt should surface a distinct resumable-download error."""
-        downloader.config.retry_attempts = 1
-        downloader.config.stall_timeout = 7
+        downloader.config = replace(downloader.config, retry_attempts=1, stall_timeout=7)
         zip_content = _create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test"})
         split_at = len(zip_content) // 2
         scripted_get = _ScriptedGet(
@@ -441,8 +442,7 @@ class TestDownloadAndExtract:
         self, downloader: DownloadProbe, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A data request read timeout before the body is still a resumable stall."""
-        downloader.config.retry_attempts = 1
-        downloader.config.stall_timeout = 7
+        downloader.config = replace(downloader.config, retry_attempts=1, stall_timeout=7)
         monkeypatch.setattr(requests, "get", MagicMock(side_effect=requests.exceptions.ReadTimeout("slow stream")))
 
         with pytest.raises(DownloadStalledError, match="resuming from offset 0"):
@@ -452,7 +452,7 @@ class TestDownloadAndExtract:
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A leftover .part file is appended to instead of redownloading from byte zero."""
-        downloader.config.keep_files = True
+        downloader.config = replace(downloader.config, keep_files=True)
         zip_content = _create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test"})
         split_at = len(zip_content) // 2
         part_path = tmp_path / "Cnaes.zip.2024-03.part"
@@ -480,7 +480,7 @@ class TestDownloadAndExtract:
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A 200 response to a Range request is a clean restart, not an append."""
-        downloader.config.keep_files = True
+        downloader.config = replace(downloader.config, keep_files=True)
         zip_content = _create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test"})
         part_path = tmp_path / "Cnaes.zip.2024-03.part"
         part_path.write_bytes(b"stale-part")
@@ -507,8 +507,7 @@ class TestDownloadAndExtract:
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A short final size is retried, then left as .part without publishing a bad ZIP."""
-        downloader.config.keep_files = True
-        downloader.config.retry_attempts = 2
+        downloader.config = replace(downloader.config, keep_files=True, retry_attempts=2)
         zip_content = _create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test"})
         first_split = len(zip_content) // 3
         second_split = first_split * 2
@@ -551,8 +550,7 @@ class TestDownloadAndExtract:
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Downloaded bytes must be a readable ZIP before extraction starts."""
-        downloader.config.keep_files = True
-        downloader.config.retry_attempts = 2
+        downloader.config = replace(downloader.config, keep_files=True, retry_attempts=2)
         corrupt_content = b"not a zip file"
         scripted_get = _ScriptedGet(
             [
@@ -653,12 +651,9 @@ class TestAdaptiveDownloadIntegration:
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        config.download_workers = 4
-        config.stall_degrade_threshold = 1
-        config.retry_attempts = 3
-        config.retry_delay = 0
+        config = replace(config, download_workers=4, stall_degrade_threshold=1, retry_attempts=3, retry_delay=0)
         downloader = DownloadProbe(config)
-        downloader.config.keep_files = True
+        downloader.config = replace(downloader.config, keep_files=True)
         monkeypatch.setenv("TQDM_DISABLE", "1")
         caplog.set_level(logging.WARNING, logger="downloader")
         zip_content = _create_test_zip(tmp_path, {"EMPRECSV.D51213": "0111301;Test"})
@@ -708,11 +703,11 @@ class TestCleanup:
         archive = tmp_path / "2024-03.Cnaes.zip"
         with zipfile.ZipFile(archive, "w") as z:
             z.writestr("CNAECSV", "01;One\n")
-        config.keep_files = True
+        config = replace(config, keep_files=True)
         downloader = DownloadProbe(config)
         paths = downloader.download_file("2024-03", "Cnaes.zip")
         assert paths[0].exists()
-        config.keep_files = False
+        downloader.config = replace(downloader.config, keep_files=False)
         downloader.cleanup()
         downloader.cleanup()
         assert not archive.exists()
@@ -767,8 +762,7 @@ class TestProgressLogging:
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        downloader.config.progress_log_interval = 5
-        downloader.config.stall_timeout = 60
+        downloader.config = replace(downloader.config, progress_log_interval=5, stall_timeout=60)
         monkeypatch.setenv("TQDM_DISABLE", "1")
         monkeypatch.setattr("downloader.monotonic", _FakeClock([0.0, 2.0, 5.0, 8.0, 10.0]))
         caplog.set_level(logging.INFO, logger="downloader")
@@ -811,8 +805,7 @@ class TestProgressLogging:
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        downloader.config.progress_log_interval = 1
-        downloader.config.stall_timeout = 60
+        downloader.config = replace(downloader.config, progress_log_interval=1, stall_timeout=60)
         monkeypatch.delenv("TQDM_DISABLE", raising=False)
         monkeypatch.setattr("downloader.monotonic", _FakeClock([0.0, 2.0, 4.0, 6.0]))
         caplog.set_level(logging.INFO, logger="downloader")
@@ -837,8 +830,7 @@ class TestProgressLogging:
         monkeypatch: pytest.MonkeyPatch,
         caplog: pytest.LogCaptureFixture,
     ) -> None:
-        downloader.config.progress_log_interval = 0
-        downloader.config.stall_timeout = 60
+        downloader.config = replace(downloader.config, progress_log_interval=0, stall_timeout=60)
         monkeypatch.setenv("TQDM_DISABLE", "1")
         monkeypatch.setattr("downloader.monotonic", _FakeClock([0.0, 2.0, 4.0, 6.0]))
         caplog.set_level(logging.INFO, logger="downloader")
@@ -878,7 +870,7 @@ class TestResumeEdgeCases:
     def test_416_with_matching_total_finalizes_partial(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.keep_files = True
+        downloader.config = replace(downloader.config, keep_files=True)
         zip_content = self._zip(tmp_path)
         part_path = tmp_path / "Cnaes.zip.2024-03.part"
         part_path.write_bytes(zip_content)
@@ -902,7 +894,7 @@ class TestResumeEdgeCases:
     def test_416_with_mismatched_total_discards_partial(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.retry_attempts = 1
+        downloader.config = replace(downloader.config, retry_attempts=1)
         zip_content = self._zip(tmp_path)
         part_path = tmp_path / "Cnaes.zip.2024-03.part"
         part_path.write_bytes(zip_content[: len(zip_content) // 2])
@@ -924,7 +916,7 @@ class TestResumeEdgeCases:
     def test_416_without_content_range_discards_partial(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.retry_attempts = 1
+        downloader.config = replace(downloader.config, retry_attempts=1)
         zip_content = self._zip(tmp_path)
         part_path = tmp_path / "Cnaes.zip.2024-03.part"
         part_path.write_bytes(zip_content[:10])
@@ -938,7 +930,7 @@ class TestResumeEdgeCases:
     def test_206_resuming_at_wrong_offset_raises(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.retry_attempts = 1
+        downloader.config = replace(downloader.config, retry_attempts=1)
         zip_content = self._zip(tmp_path)
         offset = len(zip_content) // 2
         (tmp_path / "Cnaes.zip.2024-03.part").write_bytes(zip_content[:offset])
@@ -959,7 +951,7 @@ class TestResumeEdgeCases:
     def test_206_with_remote_smaller_than_partial_raises(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.retry_attempts = 1
+        downloader.config = replace(downloader.config, retry_attempts=1)
         zip_content = self._zip(tmp_path)
         offset = len(zip_content)
         (tmp_path / "Cnaes.zip.2024-03.part").write_bytes(zip_content)
@@ -980,7 +972,7 @@ class TestResumeEdgeCases:
     def test_206_content_length_mismatching_range_raises(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.retry_attempts = 1
+        downloader.config = replace(downloader.config, retry_attempts=1)
         zip_content = self._zip(tmp_path)
         offset = len(zip_content) // 2
         (tmp_path / "Cnaes.zip.2024-03.part").write_bytes(zip_content[:offset])
@@ -1004,7 +996,7 @@ class TestResumeEdgeCases:
     def test_206_with_invalid_content_range_raises(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.retry_attempts = 1
+        downloader.config = replace(downloader.config, retry_attempts=1)
         zip_content = self._zip(tmp_path)
         offset = len(zip_content) // 2
         (tmp_path / "Cnaes.zip.2024-03.part").write_bytes(zip_content[:offset])
@@ -1025,7 +1017,7 @@ class TestResumeEdgeCases:
     def test_resume_with_unexpected_status_raises(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.retry_attempts = 1
+        downloader.config = replace(downloader.config, retry_attempts=1)
         zip_content = self._zip(tmp_path)
         (tmp_path / "Cnaes.zip.2024-03.part").write_bytes(zip_content[:10])
         scripted_get = _ScriptedGet([_ScriptedResponse(chunks=[], headers={}, status_code=204)])
@@ -1037,7 +1029,7 @@ class TestResumeEdgeCases:
     def test_missing_content_length_on_fresh_download_raises(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.retry_attempts = 1
+        downloader.config = replace(downloader.config, retry_attempts=1)
         zip_content = self._zip(tmp_path)
         scripted_get = _ScriptedGet([_ScriptedResponse(chunks=[zip_content], headers={})])
         monkeypatch.setattr(requests, "get", scripted_get)
@@ -1048,7 +1040,7 @@ class TestResumeEdgeCases:
     def test_invalid_content_length_raises(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.retry_attempts = 1
+        downloader.config = replace(downloader.config, retry_attempts=1)
         zip_content = self._zip(tmp_path)
         scripted_get = _ScriptedGet([_ScriptedResponse(chunks=[zip_content], headers={"content-length": "many"})])
         monkeypatch.setattr(requests, "get", scripted_get)
@@ -1059,7 +1051,7 @@ class TestResumeEdgeCases:
     def test_overlong_body_discards_partial_and_raises(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.retry_attempts = 1
+        downloader.config = replace(downloader.config, retry_attempts=1)
         zip_content = self._zip(tmp_path)
         scripted_get = _ScriptedGet(
             [
@@ -1078,7 +1070,7 @@ class TestResumeEdgeCases:
     def test_stale_partial_from_other_month_is_not_resumed(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.keep_files = True
+        downloader.config = replace(downloader.config, keep_files=True)
         zip_content = _create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test"})
         other_month_part = tmp_path / "Cnaes.zip.2024-02.part"
         other_month_part.write_bytes(b"stale bytes from another month")
@@ -1101,7 +1093,7 @@ class TestResumeEdgeCases:
     def test_preexisting_final_zip_is_replaced(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.keep_files = False
+        downloader.config = replace(downloader.config, keep_files=False)
         zip_content = _create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test"})
         stale_final = tmp_path / "2024-03.Cnaes.zip"
         stale_final.write_bytes(b"not the zip we want")
@@ -1122,7 +1114,7 @@ class TestResumeEdgeCases:
     def test_206_without_content_length_is_accepted(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.keep_files = True
+        downloader.config = replace(downloader.config, keep_files=True)
         zip_content = _create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test"})
         offset = len(zip_content) // 2
         (tmp_path / "Cnaes.zip.2024-03.part").write_bytes(zip_content[:offset])
@@ -1144,7 +1136,7 @@ class TestResumeEdgeCases:
     def test_206_missing_content_range_raises(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.retry_attempts = 1
+        downloader.config = replace(downloader.config, retry_attempts=1)
         zip_content = _create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test"})
         (tmp_path / "Cnaes.zip.2024-03.part").write_bytes(zip_content[:10])
         scripted_get = _ScriptedGet([_ScriptedResponse(chunks=[], headers={}, status_code=206)])
@@ -1156,7 +1148,7 @@ class TestResumeEdgeCases:
     def test_206_reversed_content_range_raises(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.retry_attempts = 1
+        downloader.config = replace(downloader.config, retry_attempts=1)
         zip_content = _create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test"})
         (tmp_path / "Cnaes.zip.2024-03.part").write_bytes(zip_content[:10])
         scripted_get = _ScriptedGet(
@@ -1176,7 +1168,7 @@ class TestResumeEdgeCases:
     def test_416_with_malformed_content_range_discards_partial(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.retry_attempts = 1
+        downloader.config = replace(downloader.config, retry_attempts=1)
         zip_content = _create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test"})
         part_path = tmp_path / "Cnaes.zip.2024-03.part"
         part_path.write_bytes(zip_content[:10])
@@ -1198,7 +1190,7 @@ class TestResumeEdgeCases:
     def test_zip_with_corrupt_member_crc_is_rejected(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.retry_attempts = 1
+        downloader.config = replace(downloader.config, retry_attempts=1)
         zip_content = bytearray(_create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test-payload-long-enough"}))
         marker = zip_content.find(b"0111301")
         zip_content[marker] ^= 0xFF
@@ -1218,7 +1210,7 @@ class TestResumeEdgeCases:
     def test_corrupt_cached_zip_is_redownloaded(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.keep_files = True
+        downloader.config = replace(downloader.config, keep_files=True)
         zip_content = bytearray(_create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test-payload-long-enough"}))
         good_zip = bytes(zip_content)
         marker = zip_content.find(b"0111301")
@@ -1241,12 +1233,12 @@ class TestResumeEdgeCases:
         assert (tmp_path / "2024-03.Cnaes.zip").read_bytes() == good_zip
 
     def test_cleanup_preserves_part_files(self, downloader: DownloadProbe, tmp_path: Path) -> None:
-        downloader.config.keep_files = False
+        downloader.config = replace(downloader.config, keep_files=False)
         with zipfile.ZipFile(tmp_path / "2024-03.Cnaes.zip", "w") as z:
             z.writestr("CNAECSV", "01;One\n")
-        downloader.config.keep_files = True
+        downloader.config = replace(downloader.config, keep_files=True)
         downloader.download_file("2024-03", "Cnaes.zip")
-        downloader.config.keep_files = False
+        downloader.config = replace(downloader.config, keep_files=False)
         (tmp_path / "Empresas0.zip.2024-03.part").write_bytes(b"resume me")
 
         downloader.cleanup()
@@ -1259,8 +1251,7 @@ class TestResumeEdgeCases:
     ) -> None:
         import downloader as downloader_module
 
-        downloader.config.retry_attempts = 1
-        downloader.config.stall_timeout = 30
+        downloader.config = replace(downloader.config, retry_attempts=1, stall_timeout=30)
         zip_content = _create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test"})
         clock = iter([0.0, 0.0, 100.0, 200.0, 300.0, 400.0, 500.0])
         monkeypatch.setattr(downloader_module, "monotonic", lambda: next(clock))
@@ -1280,7 +1271,7 @@ class TestResumeEdgeCases:
     def test_connection_error_read_timeout_maps_to_stall_and_resumes(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.keep_files = True
+        downloader.config = replace(downloader.config, keep_files=True)
         zip_content = _create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test"})
         split_at = len(zip_content) // 2
         scripted_get = _ScriptedGet(
@@ -1311,7 +1302,7 @@ class TestResumeEdgeCases:
     def test_other_connection_errors_propagate_unmapped(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.retry_attempts = 1
+        downloader.config = replace(downloader.config, retry_attempts=1)
         zip_content = _create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test"})
         scripted_get = _ScriptedGet(
             [
@@ -1400,8 +1391,7 @@ class TestRetryBudgetResetsOnProgress:
     def test_more_stalls_than_retry_attempts_complete_when_each_makes_progress(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.keep_files = True
-        downloader.config.retry_attempts = 2
+        downloader.config = replace(downloader.config, keep_files=True, retry_attempts=2)
         zip_content = _create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test" * 200})
         total = len(zip_content)
         cuts = [0, total // 4, total // 2, (total * 3) // 4]
@@ -1428,7 +1418,7 @@ class TestRetryBudgetResetsOnProgress:
     def test_consecutive_no_progress_stalls_still_exhaust_the_budget(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.retry_attempts = 2
+        downloader.config = replace(downloader.config, retry_attempts=2)
         zip_content = _create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test"})
 
         def stall():
@@ -1488,7 +1478,7 @@ class TestAttemptLevelConcurrency:
     def test_connect_timeout_counts_as_adaptive_stall_signal(
         self, downloader: DownloadProbe, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.retry_attempts = 1
+        downloader.config = replace(downloader.config, retry_attempts=1)
         adaptive = downloader.adaptive
         monkeypatch.setattr(
             requests,
@@ -1512,8 +1502,7 @@ class TestAttemptLevelConcurrency:
     ) -> None:
         import downloader as downloader_module
 
-        downloader.config.retry_attempts = 4
-        downloader.config.retry_delay = 40
+        downloader.config = replace(downloader.config, retry_attempts=4, retry_delay=40)
         sleeps: list[float] = []
         monkeypatch.setattr(downloader_module.time, "sleep", sleeps.append)
         monkeypatch.setattr(
@@ -1538,7 +1527,7 @@ class TestAttemptLevelConcurrency:
     ) -> None:
         """Waiters must wake to the degraded limit; recording after release
         races one more attempt through at the old concurrency."""
-        downloader.config.retry_attempts = 1
+        downloader.config = replace(downloader.config, retry_attempts=1)
         adaptive = ConcurrencyProbe(4, 1)
         downloader.adaptive = adaptive
         active_at_record: list[int] = []
@@ -1589,7 +1578,7 @@ class TestDownloadSourceIntegrity:
         monkeypatch: pytest.MonkeyPatch,
         members: dict[str, str],
     ) -> None:
-        downloader.config.keep_files = True
+        downloader.config = replace(downloader.config, keep_files=True)
         rejected = _create_test_zip(tmp_path, members)
         repaired = _create_test_zip(tmp_path, {"CNAECSV.csv": "01;Repaired source\n"})
         http = _ScriptedGet(
@@ -1609,7 +1598,7 @@ class TestDownloadSourceIntegrity:
     def test_kept_zips_are_reused_only_for_the_same_month(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.keep_files = True
+        downloader.config = replace(downloader.config, keep_files=True)
         march = _create_test_zip(tmp_path, {"CNAECSV.csv": "01;March\n"})
         april = _create_test_zip(tmp_path, {"CNAECSV.csv": "01;April\n"})
         http = _ScriptedGet([_ScriptedResponse([body], {"Content-Length": str(len(body))}) for body in [march, april]])
@@ -1627,7 +1616,7 @@ class TestDownloadSourceIntegrity:
     def test_legacy_cache_without_month_is_not_reused(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        downloader.config.keep_files = True
+        downloader.config = replace(downloader.config, keep_files=True)
         legacy = _create_test_zip(tmp_path, {"CNAECSV.csv": "01;Unknown month\n"})
         (tmp_path / "Cnaes.zip").write_bytes(legacy)
         current = _create_test_zip(tmp_path, {"CNAECSV.csv": "01;Current month\n"})
@@ -1652,7 +1641,7 @@ class TestDownloadSourceIntegrity:
         entry: str,
         members: dict[str, str],
     ) -> None:
-        downloader.config.keep_files = keep_files
+        downloader.config = replace(downloader.config, keep_files=keep_files)
         body = _create_test_zip(tmp_path, members)
         http = _ScriptedGet([_ScriptedResponse([body], {"Content-Length": str(len(body))})])
         monkeypatch.setattr(requests, "get", http)
@@ -1678,7 +1667,7 @@ def test_cleanup_removes_partially_extracted_owned_file(config: Config, tmp_path
     archive = tmp_path / "2024-03.Cnaes.zip"
     with zipfile.ZipFile(archive, "w") as z:
         z.writestr("nested/CNAECSV", "01;One\n")
-    config.keep_files = True
+    config = replace(config, keep_files=True)
     downloader = Downloader(config)
 
     def fail_extract(_zip: zipfile.ZipFile, member: str, path: Path) -> str:
@@ -1690,7 +1679,7 @@ def test_cleanup_removes_partially_extracted_owned_file(config: Config, tmp_path
     with patch.object(zipfile.ZipFile, "extract", fail_extract):
         with pytest.raises(OSError, match="disk full"):
             downloader.download_file("2024-03", "Cnaes.zip")
-    config.keep_files = False
+    downloader.config = replace(downloader.config, keep_files=False)
     downloader.cleanup()
     assert not archive.exists()
     assert not (tmp_path / "nested/CNAECSV").exists()
@@ -1701,7 +1690,7 @@ def test_rejects_archive_paths_that_change_during_extraction(config: Config, tmp
     archive = tmp_path / "2024-03.Cnaes.zip"
     with zipfile.ZipFile(archive, "w") as z:
         z.writestr(member, "01;One\n")
-    config.keep_files = True
+    config = replace(config, keep_files=True)
     with pytest.raises(ValueError, match="Unsafe archive member"):
         Downloader(config).download_file("2024-03", "Cnaes.zip")
 
@@ -1717,12 +1706,11 @@ def test_extraction_does_not_follow_symlink_outside_temp(config: Config, tmp_pat
     archive = workspace / "2024-03.Cnaes.zip"
     with zipfile.ZipFile(archive, "w") as z:
         z.writestr("linked/CNAECSV", "overwrite")
-    config.temp_dir = str(workspace)
-    config.keep_files = True
+    config = replace(config, temp_dir=str(workspace), keep_files=True)
     downloader = Downloader(config)
     with pytest.raises(ValueError, match="Unsafe archive member"):
         downloader.download_file("2024-03", "Cnaes.zip")
-    config.keep_files = False
+    downloader.config = replace(downloader.config, keep_files=False)
     downloader.cleanup()
     assert sentinel.read_text() == "keep me"
 
@@ -1731,7 +1719,7 @@ def test_cleanup_keeps_downloaded_artifacts_when_requested(config: Config, tmp_p
     archive = tmp_path / "2024-03.Cnaes.zip"
     with zipfile.ZipFile(archive, "w") as z:
         z.writestr("nested/CNAECSV", "01;One\n")
-    config.keep_files = True
+    config = replace(config, keep_files=True)
     downloader = Downloader(config)
     paths = downloader.download_file("2024-03", "Cnaes.zip")
     downloader.cleanup()
@@ -1751,11 +1739,11 @@ def test_extraction_rejects_internal_symlink_alias(config: Config, tmp_path: Pat
     archive = tmp_path / "2024-03.Cnaes.zip"
     with zipfile.ZipFile(archive, "w") as z:
         z.writestr(member, "overwrite")
-    config.keep_files = True
+    config = replace(config, keep_files=True)
     downloader = Downloader(config)
     with pytest.raises(ValueError, match="Unsafe archive member"):
         downloader.download_file("2024-03", "Cnaes.zip")
-    config.keep_files = False
+    downloader.config = replace(downloader.config, keep_files=False)
     downloader.cleanup()
     assert sentinel.read_text() == "keep me"
     assert alias.is_symlink()
@@ -1770,11 +1758,11 @@ def test_cleanup_preserves_directory_after_extraction_failure(config: Config, tm
     archive = tmp_path / "2024-03.Cnaes.zip"
     with zipfile.ZipFile(archive, "w") as z:
         z.writestr("CNAECSV", "01;One\n")
-    config.keep_files = True
+    config = replace(config, keep_files=True)
     downloader = Downloader(config)
     with pytest.raises(IsADirectoryError):
         downloader.download_file("2024-03", "Cnaes.zip")
-    config.keep_files = False
+    downloader.config = replace(downloader.config, keep_files=False)
     downloader.cleanup()
     downloader.cleanup()
     assert target.is_dir()
@@ -1784,7 +1772,7 @@ def test_cleanup_preserves_directory_after_extraction_failure(config: Config, tm
 
 def test_concurrent_single_file_downloads_share_the_download_limit(config: Config) -> None:
     """PROCESS_WORKERS threads each call download_file; together they must not exceed DOWNLOAD_WORKERS streams."""
-    config.download_workers = 1
+    config = replace(config, download_workers=1)
     downloader = Downloader(config)
     active = peak = 0
     lock = threading.Lock()
@@ -1834,7 +1822,7 @@ class TestEcfRootDownload:
     def test_ecf_refresh_without_version_cannot_reuse_prior_release(
         self, config: Config, tmp_path: Path, cached: str
     ) -> None:
-        config.keep_files = True
+        config = replace(config, keep_files=True)
         archive = "entidades-lucro-real.zip"
         path = tmp_path / (f"root.{archive}" if cached == "zip" else f"{archive}.root.part")
         path.write_bytes(_create_test_zip(tmp_path, {"Lucro Real.csv": "old"}))
@@ -2023,7 +2011,7 @@ class TestEcfRootDownload:
         ]
 
     def test_keep_files_redownloads_when_remote_etag_changes_or_forced(self, config: Config, tmp_path: Path) -> None:
-        config.keep_files = True
+        config = replace(config, keep_files=True)
         calls = 0
 
         def propfind_xml(etag: str) -> bytes:
@@ -2082,7 +2070,7 @@ class TestEcfRootDownload:
 
     def test_partial_download_is_discarded_when_remote_etag_changes(self, config: Config, tmp_path: Path) -> None:
         """A leftover .part from an older ETag must not be resumed against a newer in-place archive."""
-        config.keep_files = False
+        config = replace(config, keep_files=False)
         part_path = tmp_path / "entidades-lucro-real.zip.root.part"
         part_version = tmp_path / "entidades-lucro-real.zip.root.part.version"
         part_path.write_bytes(b"stale partial bytes from v1")

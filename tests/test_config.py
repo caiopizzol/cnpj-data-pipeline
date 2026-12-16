@@ -158,3 +158,25 @@ def test_rejects_settings_that_silently_change_or_stall_the_load(name: str, valu
     with patch.dict("os.environ", {name: value}, clear=True):
         with pytest.raises(ValueError, match=name):
             Config.from_env()
+
+
+def test_run_settings_are_immutable_and_output_specific() -> None:
+    from dataclasses import FrozenInstanceError, replace
+
+    from config import ParquetOutput, PostgresOutput
+
+    config = Config(database_url="postgresql://test")
+    with pytest.raises(FrozenInstanceError):
+        setattr(config, "output_format", "bad")
+    with pytest.raises(ValueError, match="PROCESS_WORKERS"):
+        replace(config, process_workers=0)
+    pg = config.destination()
+    assert isinstance(pg, PostgresOutput)
+    assert not hasattr(pg, "parquet_output_dir")
+    with pytest.raises(ValueError, match="worker"):
+        replace(pg, process_workers=0)
+    parquet = replace(config, output_format="parquet").destination()
+    assert isinstance(parquet, ParquetOutput)
+    assert not hasattr(parquet, "database_url")
+    with pytest.raises(ValueError, match="PARQUET_OUTPUT_DIR"):
+        replace(parquet, parquet_output_dir=" ")

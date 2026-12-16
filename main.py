@@ -19,16 +19,17 @@ import logging
 import shlex
 import subprocess
 import sys
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING, TextIO
 
 from tqdm import tqdm
 
-from config import Config
+from config import Config, ParquetOutput, PostgresOutput
 from downloader import Downloader, RemoteFile
 from file_types import ECF_ZIP_PREFIXES, FILE_MAPPINGS, get_zip_file_type
 from file_types import get_file_priority as get_file_priority
@@ -100,11 +101,28 @@ def parse_args() -> Arguments:
     return parser.parse_args(namespace=Arguments())
 
 
+@dataclass(frozen=True)
+class SourceArchive:
+    filename: str
+    first: Path
+    remaining: tuple[Path, ...]
+
+    @classmethod
+    def from_paths(cls, filename: str, paths: list[Path]) -> "SourceArchive":
+        if not paths:
+            raise ValueError(f"No recognized source files in {filename}")
+        return cls(filename, paths[0], tuple(paths[1:]))
+
+    @property
+    def paths(self) -> tuple[Path, ...]:
+        return (self.first, *self.remaining)
+
+
 def pg_worker(
     zip_filename: str,
     directory: str,
     downloader: Downloader,
-    cfg: Config,
+    cfg: PostgresOutput,
     pre_truncated: set[str] | None = None,
     tracking_directory: str | None = None,
 ) -> None:
@@ -115,7 +133,7 @@ def pg_worker(
     db = Database(cfg.database_url, pre_truncated=pre_truncated, retry_attempts=cfg.retry_attempts)
     try:
         paths = downloader.download_file(directory, zip_filename)
-        load_postgres_archive(paths, zip_filename, state_directory, db, cfg)
+        load_postgres_archive(SourceArchive.from_paths(zip_filename, paths), state_directory, db, cfg)
     except Exception as e:
         logger.error(f"Error processing {zip_filename}: {e}")
         raise
@@ -124,37 +142,48 @@ def pg_worker(
 
 
 def parquet_worker(
-    zip_filename: str, directory: str, downloader: Downloader, parquet: "ParquetWriter", cfg: Config
+    zip_filename: str, directory: str, downloader: Downloader, parquet: "ParquetWriter", cfg: ParquetOutput
 ) -> None:
     """Worker: download, process, and write one file to Parquet."""
-    for csv_path in downloader.download_file(directory, zip_filename):
+    try:
+        write_parquet_archive(zip_filename, downloader.download_file(directory, zip_filename), parquet, cfg)
+    except Exception as exc:
+        logger.error("Error processing %s: %s", zip_filename, exc)
+        raise
+
+
+def write_parquet_archive(filename: str, paths: Iterable[Path], parquet: "ParquetWriter", cfg: ParquetOutput) -> None:
+    count = 0
+    for csv_path in paths:
+        count += 1
         try:
             write_parquet_csv(csv_path, parquet, cfg)
         except Exception as e:
             logger.error(f"Error: {csv_path.name}: {e}")
             raise
+    if not count:
+        raise ValueError(f"No recognized source files in {filename}")
 
 
 def load_postgres_archive(
-    paths: list[Path],
-    zip_filename: str,
+    archive: SourceArchive,
     directory: str,
     db: "Database",
-    cfg: Config,
+    cfg: PostgresOutput,
     progress: Callable[[int], None] | None = None,
 ) -> None:
-    for path in paths:
+    for path in archive.paths:
         load_postgres_csv(path, db, cfg, progress)
-    db.mark_processed(directory, zip_filename)
+    db.mark_processed(directory, archive.filename)
     if not cfg.keep_files:
-        for path in paths:
+        for path in archive.paths:
             path.unlink(missing_ok=True)
 
 
 def load_postgres_csv(
     csv_path: Path,
     db: "Database",
-    cfg: Config,
+    cfg: PostgresOutput,
     progress: Callable[[int], None] | None = None,
 ) -> None:
     rows = 0
@@ -171,7 +200,7 @@ def load_postgres_csv(
     logger.info(f"  {csv_path.name}: {rows:,} rows")
 
 
-def write_parquet_csv(csv_path: Path, parquet: "ParquetWriter", cfg: Config) -> None:
+def write_parquet_csv(csv_path: Path, parquet: "ParquetWriter", cfg: ParquetOutput) -> None:
     rows = 0
     for batch, table_name, _columns in process_file(csv_path, cfg.batch_size, typed=cfg.parquet_typed_output):
         parquet.write_batch(batch, table_name)
@@ -214,7 +243,7 @@ def run_parquet(
     directory: str,
     downloader: Downloader,
     parquet: "ParquetWriter",
-    config: Config,
+    config: ParquetOutput,
     *,
     is_ecf: bool = False,
     force: bool = False,
@@ -277,13 +306,7 @@ def run_parquet(
         else:
             for zip_filename in files_to_process:
                 with closing(downloader.download_files(directory, [zip_filename])) as csv_files:
-                    for csv_path, _ in csv_files:
-                        try:
-                            write_parquet_csv(csv_path, parquet, config)
-
-                        except Exception as e:
-                            logger.error(f"Error: {csv_path.name}: {e}")
-                            raise
+                    write_parquet_archive(zip_filename, (path for path, _ in csv_files), parquet, config)
 
         for table_name in tables_in_group:
             parquet_path = parquet.flush_table(table_name)
@@ -292,11 +315,13 @@ def run_parquet(
                 run_post_file_command(parquet_path, command)
 
 
-def run_ecf_postgres(files: list[str], directory: str, downloader: Downloader, db: "Database", config: Config) -> None:
+def run_ecf_postgres(
+    files: list[str], directory: str, downloader: Downloader, db: "Database", config: PostgresOutput
+) -> None:
     copy_lock = Lock()
 
-    def stage_archive(paths: list[Path]) -> None:
-        for path in paths:
+    def stage_archive(archive: SourceArchive) -> None:
+        for path in archive.paths:
             rows = 0
             for batch, _, columns in process_file(path, config.batch_size):
                 with copy_lock:
@@ -313,7 +338,9 @@ def run_ecf_postgres(files: list[str], directory: str, downloader: Downloader, d
         closing(downloader.download_archives("", files)) as archives,
         ThreadPoolExecutor(max_workers=config.process_workers) as executor,
     ):
-        staged = {executor.submit(stage_archive, paths): name for paths, name in archives}
+        staged = {
+            executor.submit(stage_archive, SourceArchive.from_paths(name, paths)): name for paths, name in archives
+        }
         for future in staged:
             future.result()
         if sorted(staged.values()) != sorted(files):
@@ -325,7 +352,7 @@ def run_postgres(
     directory: str,
     downloader: Downloader,
     db: "Database",
-    config: Config,
+    config: PostgresOutput,
     tracking_directory: str | None = None,
 ) -> None:
     state_directory = directory if tracking_directory is None else tracking_directory
@@ -370,8 +397,7 @@ def run_postgres(
                     pbar.set_postfix_str(zip_filename[:30])
                     try:
                         load_postgres_archive(
-                            paths,
-                            zip_filename,
+                            SourceArchive.from_paths(zip_filename, paths),
                             state_directory,
                             db,
                             config,
@@ -455,19 +481,19 @@ def main(cfg: Config | None = None) -> None:
             if is_ecf
             else Downloader(config)
         )
-        is_parquet = config.output_format == "parquet"
-
-        if not is_parquet and not config.database_url:
-            logger.error("DATABASE_URL not set (required for postgres output)")
+        try:
+            output = config.destination()
+        except ValueError as exc:
+            logger.error("%s", exc)
             sys.exit(1)
 
         db = None
         parquet = None
 
-        if not is_parquet:
+        if isinstance(output, PostgresOutput):
             from database import Database
 
-            db = Database(config.database_url, retry_attempts=config.retry_attempts)
+            db = Database(output.database_url, retry_attempts=output.retry_attempts)
             db.ensure_schema(include_ecf=is_ecf)
 
         try:
@@ -507,21 +533,21 @@ def main(cfg: Config | None = None) -> None:
                 ]
                 if missing:
                     raise ValueError(f"Incomplete ECF listing, missing archives: {', '.join(missing)}")
-                if db:
+                if db and isinstance(output, PostgresOutput):
                     if not is_force and db.get_processed_files(tracking_directory) == set(all_files):
                         logger.info("All files already processed!")
                         return
-                    run_ecf_postgres(all_files, tracking_directory, downloader, db, config)
+                    run_ecf_postgres(all_files, tracking_directory, downloader, db, output)
                     logger.info("Done!")
                     return
 
-            if is_parquet:
+            if isinstance(output, ParquetOutput):
                 from parquet_writer import ParquetWriter
 
                 parquet = ParquetWriter(
-                    config.parquet_output_dir, source_month=tracking_directory, typed=config.parquet_typed_output
+                    output.parquet_output_dir, source_month=tracking_directory, typed=output.parquet_typed_output
                 )
-                logger.info(f"Parquet mode: output to {config.parquet_output_dir}")
+                logger.info(f"Parquet mode: output to {output.parquet_output_dir}")
 
             if is_force and db:
                 logger.info(f"Force mode: clearing processed files for {tracking_directory}")
@@ -541,13 +567,13 @@ def main(cfg: Config | None = None) -> None:
 
             pending_files.sort(key=get_file_priority)
 
-            if parquet is not None:
+            if parquet is not None and isinstance(output, ParquetOutput):
                 run_parquet(
                     pending_files,
                     remote_directory,
                     downloader,
                     parquet,
-                    config,
+                    output,
                     is_ecf=is_ecf,
                     force=is_force,
                 )
@@ -558,13 +584,13 @@ def main(cfg: Config | None = None) -> None:
                 total_size = manifest["totals"]["sizeBytes"] / 1024 / 1024 / 1024
                 logger.info(f"Parquet export complete: {total_rows:,} rows, {total_size:.2f} GB")
 
-            elif db is not None:
+            elif db is not None and isinstance(output, PostgresOutput):
                 run_postgres(
                     pending_files,
                     remote_directory,
                     downloader,
                     db,
-                    config,
+                    output,
                     tracking_directory=tracking_directory,
                 )
             else:
