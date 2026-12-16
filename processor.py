@@ -39,17 +39,15 @@ def check_layout(utf8_file: Path, file_type: str) -> None:
     """Verify the CSV's column count matches the expected schema.
 
     RFB cadastral CSVs are headerless and ECF CSVs carry a header row; in both
-    cases Polars binds ``COLUMNS[file_type]`` by position. Check the first CSV
-    record's field count before binding those names. A blank first record is a
-    mismatch; an empty file is left to Polars. This does not detect reordered
-    columns, field-format errors, or differences in later records.
+    cases Polars binds ``COLUMNS[file_type]`` by position. Validate ECF header names
+    and order before binding. Headerless files can only be checked for width.
 
     A real CSV parser is used (csv.reader with the file type's delimiter)
     instead of a naive split so quoted-field edge cases don't false-positive.
     """
     expected = len(COLUMNS[file_type])
     delimiter = _csv_separator(file_type)
-    with open(utf8_file, encoding="utf-8", newline="") as f:
+    with open(utf8_file, encoding="utf-8-sig", newline="") as f:
         reader = csv.reader(f, delimiter=delimiter)
         try:
             first_row = next(reader)
@@ -63,6 +61,15 @@ def check_layout(utf8_file: Path, file_type: str) -> None:
             f"Receita Federal may have changed the file layout - update "
             f"COLUMNS[{file_type!r}] in file_types.py before re-running."
         )
+
+    if file_type in _HEADER_UTF8_FILE_TYPES:
+        _check_ecf_header(first_row, utf8_file)
+
+
+def _check_ecf_header(header: list[str], source: Path) -> None:
+    expected = COLUMNS["REGIMETRIBUTARIOCSV"]
+    if [field.strip().lower() for field in header] != expected:
+        raise LayoutDriftError(f"Layout drift in {source.name}: expected header {expected}, got {header}")
 
 
 def convert_encoding(file_path: Path) -> Path:

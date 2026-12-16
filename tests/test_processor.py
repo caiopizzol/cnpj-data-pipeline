@@ -994,3 +994,14 @@ class TestLayoutDriftDetection:
             list(process_file(bad_ecf))
         assert "expected 5" in str(exc.value)
         assert "got 6" in str(exc.value)
+
+
+def test_rejects_swapped_ecf_identifiers_before_deriving_company_root(tmp_path: Path) -> None:
+    source = tmp_path / "Lucro Real.csv"
+    source.write_text(
+        "ano,cnpj_da_scp,cnpj,forma_de_tributacao,quantidade_de_escrituracoes\n"
+        "2024,22222222000122,11111111000111,LUCRO REAL,1\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(LayoutDriftError, match="cnpj_da_scp"):
+        list(process_file(source))
