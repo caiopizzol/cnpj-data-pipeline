@@ -381,7 +381,11 @@ def main(cfg: Config | None = None) -> None:
                 logger.info(f"Force mode: clearing processed files for {directory}")
                 db.clear_processed_files(directory)
 
-            all_files = downloader.get_directory_files(directory)
+            all_files = [
+                name
+                for name in downloader.get_directory_files(directory)
+                if get_zip_file_type(name) != "REGIMETRIBUTARIOCSV"
+            ]
             unsupported = [name for name in all_files if get_zip_file_type(name) is None]
             if unsupported:
                 logger.warning("Skipping unsupported source files: %s", ", ".join(unsupported))
