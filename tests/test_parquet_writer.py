@@ -455,9 +455,12 @@ def test_only_closed_writers_can_publish(writer: ParquetWriter, sample_empresas:
     assert writer.write_manifest()["totals"]["rows"] == len(sample_empresas)
 
 
-def test_failed_flush_cannot_be_published(writer: ParquetWriter, sample_empresas: pl.DataFrame) -> None:
+@pytest.mark.parametrize("error", [OSError, KeyboardInterrupt])
+def test_failed_flush_cannot_be_published(
+    writer: ParquetWriter, sample_empresas: pl.DataFrame, error: type[BaseException]
+) -> None:
     writer.write_batch(sample_empresas, "empresas")
-    with patch.object(Path, "replace", side_effect=OSError("disk full")), pytest.raises(OSError):
+    with patch.object(Path, "replace", side_effect=error), pytest.raises(error):
         writer.close()
     with pytest.raises(RuntimeError, match="aborted"):
         writer.close()
@@ -477,3 +480,30 @@ def test_failed_batch_aborts_writer(writer: ParquetWriter, sample_empresas: pl.D
     with pytest.raises(RuntimeError, match="aborted"):
         writer.write_manifest()
     assert not (writer.output_dir / "empresas.parquet").exists()
+
+
+def test_interrupted_batch_cannot_publish_earlier_rows(writer: ParquetWriter, sample_empresas: pl.DataFrame) -> None:
+    writer.write_batch(sample_empresas, "empresas")
+    with patch.object(pq.ParquetWriter, "write_table", side_effect=KeyboardInterrupt), pytest.raises(KeyboardInterrupt):
+        writer.write_batch(sample_empresas, "empresas")
+    with pytest.raises(RuntimeError, match="aborted"):
+        writer.close()
+    assert not (writer.output_dir / "empresas.parquet").exists()
+
+
+def test_failed_resume_cannot_publish_incomplete_manifest(output_dir: Path, sample_empresas: pl.DataFrame) -> None:
+    original = ParquetWriter(output_dir, source_month="2024-01")
+    original.write_batch(sample_empresas, "empresas")
+    original.close()
+    original.write_manifest(source_month="2024-01")
+    manifest = output_dir / "manifest.json"
+    previous = manifest.read_bytes()
+
+    resumed = ParquetWriter(output_dir, source_month="2024-02")
+    with pytest.raises(ValueError, match="cnpj.sourceMonth"):
+        resumed.include_existing_table("empresas")
+    with pytest.raises(RuntimeError, match="aborted"):
+        resumed.close()
+    with pytest.raises(RuntimeError, match="aborted"):
+        resumed.write_manifest(source_month="2024-02")
+    assert manifest.read_bytes() == previous

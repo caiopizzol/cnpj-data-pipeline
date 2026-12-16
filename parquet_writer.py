@@ -23,6 +23,8 @@ import logging
 import threading
 import time
 import tomllib
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -113,6 +115,15 @@ class ParquetWriter:
         if self._state != state:
             raise RuntimeError(f"Expected {state} writer, found {self._state}")
 
+    @contextmanager
+    def _abort_on_failure(self) -> Generator[None, None, None]:
+        """Keep interrupted table operations from leaving a publishable export."""
+        try:
+            yield
+        except BaseException:
+            self.abort()
+            raise
+
     def _get_writer(self, table_name: str, schema: pa.Schema) -> pq.ParquetWriter:
         """Get or create a ParquetWriter for a table."""
         if table_name not in self._writers:
@@ -131,29 +142,23 @@ class ParquetWriter:
             self._require(ExportState.OPEN)
             if table_name in self.stats and self.stats[table_name].file:
                 raise RuntimeError(f"Already finalized {table_name}")
-            try:
+            with self._abort_on_failure():
                 arrow_table = df.to_arrow()
                 writer = self._get_writer(table_name, arrow_table.schema)
                 writer.write_table(arrow_table, row_group_size=ROW_GROUP_SIZE)
-            except Exception:
-                self.abort()
-                raise
-            self.stats.setdefault(table_name, TableStats()).rows += len(df)
-            return len(df)
+                rows = len(df)
+                self.stats.setdefault(table_name, TableStats()).rows += rows
+                return rows
 
     def flush_table(self, table_name: str) -> Path | None:
         """Close the writer for a specific table. Returns the file path."""
         with self._lock:
             if table_name not in self._writers:
                 return None
-            try:
+            with self._abort_on_failure():
                 return self._flush_table(table_name)
-            except Exception:
-                self.abort()
-                raise
 
     def _flush_table(self, table_name: str) -> Path:
-
         self._writers[table_name].close()
         del self._writers[table_name]
 
@@ -213,7 +218,8 @@ class ParquetWriter:
             self._require(ExportState.OPEN)
             if table_name in self._writers:
                 raise RuntimeError(f"Already writing {table_name}")
-            self._include_existing_table(table_name)
+            with self._abort_on_failure():
+                self._include_existing_table(table_name)
 
     def _include_existing_table(self, table_name: str) -> None:
         path = self.output_dir / f"{table_name}.parquet"
