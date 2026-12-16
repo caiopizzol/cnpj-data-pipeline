@@ -224,6 +224,12 @@ class Downloader:
 
         return files
 
+    def listed_versions(self, directory: str) -> Iterator[tuple[str, str]]:
+        """Reuse version tokens from the directory listing without a second request."""
+        for (folder, name), version in self._remote_versions.items():
+            if folder == directory:
+                yield name, version
+
     def get_directory_files(self, directory: str = "") -> list[str]:
         """Get list of ZIP files in a directory (or the share root when empty)."""
         return [remote_file.name for remote_file in self.get_directory_file_metadata(directory)]

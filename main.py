@@ -253,20 +253,23 @@ def run_parquet(
 ) -> None:
     command = shlex.split(config.post_file_command)
     existing_tables: set[str] = set()
-    refreshed_tables: set[str] = set()
+    sources: dict[str, dict[str, str]] = {}
+    versions = dict(downloader.listed_versions(directory))
     for filename in pending_files:
-        file_type = get_zip_file_type(filename)
-        if file_type and file_type in FILE_MAPPINGS:
-            table = FILE_MAPPINGS[file_type]
-            if (Path(config.parquet_output_dir) / f"{table}.parquet").exists():
-                if is_ecf and table not in existing_tables and _should_refresh_ecf_table(parquet, table, force):
-                    if table not in refreshed_tables:
-                        logger.info(f"Refreshing {table}.parquet (ECF source updated or --force requested)")
-                        refreshed_tables.add(table)
-                    continue
-                if table not in parquet.stats:
-                    parquet.include_existing_table(table)
-                existing_tables.add(table)
+        if kind := get_zip_file_type(filename):
+            sources.setdefault(FILE_MAPPINGS[kind], {})[filename] = versions.get(filename, "")
+
+    for table, archives in sources.items():
+        if not is_ecf:
+            parquet.set_sources(table, archives)
+        if not (Path(config.parquet_output_dir) / f"{table}.parquet").exists():
+            continue
+        if is_ecf and _should_refresh_ecf_table(parquet, table, force):
+            logger.info(f"Refreshing {table}.parquet (ECF source updated or --force requested)")
+        elif parquet.include_existing_table(table):
+            existing_tables.add(table)
+        else:
+            logger.info(f"Refreshing {table}.parquet (monthly archives changed or unknown)")
 
     for table in sorted(existing_tables):
         run_post_file_command(Path(config.parquet_output_dir) / f"{table}.parquet", command)

@@ -507,3 +507,22 @@ def test_failed_resume_cannot_publish_incomplete_manifest(output_dir: Path, samp
     with pytest.raises(RuntimeError, match="aborted"):
         resumed.write_manifest(source_month="2024-02")
     assert manifest.read_bytes() == previous
+
+
+def test_legacy_footer_requires_one_refresh_when_archives_are_known(output_dir: Path) -> None:
+    table = pl.DataFrame({"codigo": ["001"]})
+    original = ParquetWriter(output_dir, source_month="2024-01")
+    original.write_batch(table, "cnaes")
+    original.close()
+
+    current = ParquetWriter(output_dir, source_month="2024-01")
+    current.set_sources("cnaes", {"Cnaes.zip": ""})
+    assert not current.include_existing_table("cnaes")
+    assert current.stats == {}
+    current.write_batch(table, "cnaes")
+    current.close()
+
+    resumed = ParquetWriter(output_dir, source_month="2024-01")
+    resumed.set_sources("cnaes", {"Cnaes.zip": ""})
+    assert resumed.include_existing_table("cnaes")
+    assert resumed.stats["cnaes"].rows == 1

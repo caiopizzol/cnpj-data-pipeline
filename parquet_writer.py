@@ -40,6 +40,7 @@ ROW_GROUP_SIZE = 100_000
 COMPRESSION = "zstd"
 
 SCHEMA_VERSION = "2"
+ARCHIVE_PREFIX = "cnpj.archive."
 
 
 def read_pipeline_version() -> str:
@@ -106,6 +107,7 @@ class ParquetWriter:
             "cnpj.schemaVersion": SCHEMA_VERSION,
             "cnpj.typed": str(typed).lower(),
         }
+        self._sources: dict[str, dict[str, str]] = {}
         self.stats: dict[str, TableStats] = {}
         self._writers: dict[str, pq.ParquetWriter] = {}
         self._lock = threading.RLock()
@@ -124,6 +126,10 @@ class ParquetWriter:
             self.abort()
             raise
 
+    def set_sources(self, table: str, versions: dict[str, str]) -> None:
+        """Record the monthly shards expected for a complete table."""
+        self._sources[table] = {ARCHIVE_PREFIX + name: token for name, token in versions.items()}
+
     def _get_writer(self, table_name: str, schema: pa.Schema) -> pq.ParquetWriter:
         """Get or create a ParquetWriter for a table."""
         if table_name not in self._writers:
@@ -133,7 +139,7 @@ class ParquetWriter:
                 schema,
                 compression=COMPRESSION,
             )
-            self._writers[table_name].add_key_value_metadata(self.provenance)
+            self._writers[table_name].add_key_value_metadata(self.provenance | self._sources.get(table_name, {}))
         return self._writers[table_name]
 
     def write_batch(self, df: pl.DataFrame, table_name: str) -> int:
@@ -212,16 +218,16 @@ class ParquetWriter:
             if key.encode() in metadata
         }
 
-    def include_existing_table(self, table_name: str) -> None:
-        """Include a resumed table in the manifest, validating its Parquet footer."""
+    def include_existing_table(self, table_name: str) -> bool:
+        """Validate the footer and return False if the monthly shards need a refresh."""
         with self._lock:
             self._require(ExportState.OPEN)
             if table_name in self._writers:
                 raise RuntimeError(f"Already writing {table_name}")
             with self._abort_on_failure():
-                self._include_existing_table(table_name)
+                return self._include_existing_table(table_name)
 
-    def _include_existing_table(self, table_name: str) -> None:
+    def _include_existing_table(self, table_name: str) -> bool:
         path = self.output_dir / f"{table_name}.parquet"
         with pq.ParquetFile(path) as existing:
             metadata = existing.metadata.metadata or {}
@@ -234,9 +240,20 @@ class ParquetWriter:
                     )
             if existing.metadata.num_rows == 0:
                 raise ValueError(f"Cannot resume {path.name}: empty table. Regenerate this export.")
+            if expected_sources := self._sources.get(table_name):
+                stored = {
+                    key.decode(): value.decode()
+                    for key, value in metadata.items()
+                    if key.startswith(ARCHIVE_PREFIX.encode())
+                }
+                if missing := stored.keys() - expected_sources.keys():
+                    raise ValueError(f"Incomplete listing for {path.name}, missing archives: {sorted(missing)}")
+                if stored != expected_sources:
+                    return False
             self.stats[table_name] = TableStats(
                 rows=existing.metadata.num_rows, size_bytes=path.stat().st_size, file=path.name
             )
+            return True
 
     def abort(self) -> None:
         """Release writers without publishing incomplete tables."""

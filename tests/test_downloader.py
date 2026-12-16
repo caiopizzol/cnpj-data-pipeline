@@ -1962,6 +1962,8 @@ class TestEcfRootDownload:
         assert metadata[0].version_token == "2ced98cf53ced66897c6490c50a46d55"
         assert metadata[1].version_token == "weak-etag-1"
         assert metadata[2].version_token == "Fri, 13 Mar 2026 19:05:44 GMT|66389"
+        assert dict(ecf_downloader.listed_versions("")) == {file.name: file.version_token for file in metadata}
+        assert dict(ecf_downloader.listed_versions("2024-01")) == {}
         assert RemoteFile(name="plain.zip").version_token == ""
 
     def test_root_download_extracts_and_parses_current_imunes_e_isentas_layout(self, config: Config) -> None:
