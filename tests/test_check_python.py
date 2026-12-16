@@ -17,11 +17,15 @@ def test_shebang_and_literal_hashes() -> None:
     assert list(violations("#!/usr/bin/env python3  # noqa"))
 
 
-def test_scans_tracked_and_new_python_files(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
+@pytest.fixture
+def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True).splitlines():
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(tmp_path)
     subprocess.run(["git", "init", "-q"], check=True)
+
+
+def test_scans_tracked_and_new_python_files(repository: None, capsys: pytest.CaptureFixture[str]) -> None:
     Path("tracked.py").write_text("x = 1\n# comment")
     subprocess.run(["git", "add", "tracked.py"], check=True)
     Path("new file.pyi").write_text("# comment")
