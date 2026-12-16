@@ -2,39 +2,38 @@
 
 from collections.abc import Generator, Iterator
 from contextlib import closing, contextmanager
+from uuid import uuid4
 
 import psycopg2
 import pytest
 from psycopg2 import sql
 
 from database import Database
-from tests.integration.support import ROOT, apply_recipe, load_source_fixtures
+from tests.integration.support import ROOT, apply_recipe, load_source_fixtures, postgres_url
 
 
 @pytest.fixture(scope="session")
-def postgres_available() -> None:
+def postgres_available(request: pytest.FixtureRequest) -> None:
     try:
-        with closing(
-            psycopg2.connect(host="localhost", port=5435, user="postgres", password="postgres", dbname="postgres")
-        ):
+        with closing(psycopg2.connect(postgres_url(), connect_timeout=3)):
             pass
-    except Exception:
-        pytest.skip("PostgreSQL not available")
+    except psycopg2.OperationalError as exc:
+        request.session.shouldfail = "PostgreSQL required"
+        pytest.fail(
+            f"PostgreSQL required. Run just verify for an isolated database or just check-fast. {exc}", pytrace=False
+        )
 
 
 @contextmanager
 def database(name: str, template: str | None = None) -> Generator[Database]:
-    with closing(
-        psycopg2.connect(host="localhost", port=5435, user="postgres", password="postgres", dbname="postgres")
-    ) as admin:
+    with closing(psycopg2.connect(postgres_url())) as admin:
         admin.autocommit = True
         with admin.cursor() as cur:
-            cur.execute(sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(name)))
             query = sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name))
             if template is not None:
                 query += sql.SQL(" TEMPLATE {}").format(sql.Identifier(template))
             cur.execute(query)
-        db = Database(f"postgresql://postgres:postgres@localhost:5435/{name}")
+        db = Database(postgres_url(name))
         try:
             if template is None:
                 with db.connect().cursor() as cur:
@@ -49,13 +48,13 @@ def database(name: str, template: str | None = None) -> Generator[Database]:
 
 @pytest.fixture
 def empty_db(postgres_available: None) -> Iterator[Database]:
-    with database("cnpj_test_empty") as db:
+    with database(f"cnpj_test_empty_{uuid4().hex}") as db:
         yield db
 
 
 @pytest.fixture(scope="session")
 def source_template(postgres_available: None) -> Iterator[str]:
-    name = "cnpj_test_source"
+    name = f"cnpj_test_source_{uuid4().hex}"
     with database(name) as db:
         load_source_fixtures(db)
         db.disconnect()
@@ -64,7 +63,7 @@ def source_template(postgres_available: None) -> Iterator[str]:
 
 @pytest.fixture
 def test_db(source_template: str) -> Iterator[Database]:
-    with database("cnpj_test", template=source_template) as db:
+    with database(f"cnpj_test_{uuid4().hex}", template=source_template) as db:
         yield db
 
 

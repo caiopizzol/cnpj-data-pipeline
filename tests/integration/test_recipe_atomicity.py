@@ -33,9 +33,15 @@ def test_failed_recipe_keeps_previous_table(test_db: Database) -> None:
     test_db.connect().commit()
 
     params = test_db.connect().get_dsn_parameters()
+    container = os.environ.get("CNPJ_TEST_PG_CONTAINER")
+    client = (
+        ["docker", "exec", "-i", container, "psql"]
+        if container
+        else ["psql", "-h", params["host"], "-p", params["port"]]
+    )
     result = subprocess.run(
-        ["psql", "-X", "-v", "ON_ERROR_STOP=1", "-h", params["host"], "-p", params["port"], "-U", params["user"]]
-        + ["-d", params["dbname"], "-f", str(RECIPES_DIR / "empresa_detalhe.sql")],
+        [*client, "-X", "-v", "ON_ERROR_STOP=1", "-U", params["user"], "-d", params["dbname"], "-f", "-"],
+        input=(RECIPES_DIR / "empresa_detalhe.sql").read_text(encoding="utf-8"),
         env={**os.environ, "PGPASSWORD": "postgres"},
         capture_output=True,
         text=True,

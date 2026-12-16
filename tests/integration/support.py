@@ -1,5 +1,6 @@
 """Shared source fixtures and SQL helpers for integration tests."""
 
+import os
 from pathlib import Path
 
 from psycopg2.extensions import cursor
@@ -41,6 +42,11 @@ EXPECTED_COUNTS = {
 }
 
 ENRICHED_SUPPLEMENTAL_MOTIVO_32 = "Inexistente De Fato – Ade/Cosar"
+
+
+def postgres_url(name: str = "postgres") -> str:
+    port = int(os.environ.get("CNPJ_TEST_PG_PORT", "5435"))
+    return f"postgresql://postgres:postgres@127.0.0.1:{port}/{name}"
 
 
 def fetch_row(cur: cursor) -> tuple[object, ...]:

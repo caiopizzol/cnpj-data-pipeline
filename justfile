@@ -46,7 +46,14 @@ typecheck:
 check:
     uv run --frozen basedpyright --warnings --project basedpyrightconfig.json
     sh scripts/lint.sh
-    uv run --frozen ruff check . && uv run --frozen ruff format --check . && uv run --frozen pyright && uv run --frozen pytest --cov
+    uv run --frozen ruff check . && uv run --frozen ruff format --check . && uv run --frozen pyright && uv run --frozen pytest --cov --junitxml=.verification/check.xml
+
+check-fast: lint typecheck
+    uv run --frozen ruff format --check .
+    sh scripts/test-fast.sh
+
+verify:
+    sh scripts/with-postgres.sh "{{just_executable()}}" check
 
 # Data quality report. Only check digits are sampled; --full scans those too.
 # Requires DATABASE_URL pointing at a populated CNPJ database.

@@ -15,9 +15,9 @@ import pytest
 
 from database import Database
 from scripts.benchmark_postgres import measure, temporary_database
-from tests.integration.support import FIXTURES_DIR
+from tests.integration.support import FIXTURES_DIR, postgres_url
 
-URL = "postgresql://postgres:postgres@localhost:5435/postgres"
+URL = postgres_url()
 pytestmark = pytest.mark.usefixtures("postgres_available")
 
 
