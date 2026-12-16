@@ -7,6 +7,7 @@ from collections.abc import Generator, Iterator
 from enum import Enum, auto
 from io import BytesIO, StringIO
 from pathlib import Path
+from typing import NamedTuple
 
 
 class Dynamic(Enum):
@@ -15,6 +16,12 @@ class Dynamic(Enum):
 
 
 Bindings = dict[str, str | Dynamic]
+BindingKey = frozenset[tuple[str, str | Dynamic]]
+
+
+class Outcome(NamedTuple):
+    bindings: Bindings
+    continues: bool
 
 
 def written_text(node: ast.expr, values: Bindings) -> str:
@@ -168,33 +175,44 @@ def shared_bindings(left: Bindings, right: Bindings) -> Bindings:
     }
 
 
-def check_branches(node: ast.If | ast.Try | ast.TryStar, values: Bindings) -> Iterator[tuple[int, str]]:
-    paths: list[tuple[ast.AST, list[ast.stmt]]]
+def check_branches(
+    node: ast.If | ast.Try | ast.TryStar, values: Bindings, failures: dict[BindingKey, Bindings] | None
+) -> Generator[tuple[int, str], None, Outcome]:
+    paths: list[Outcome] = []
     if isinstance(node, ast.If):
-        paths = [(node, node.body), (node, node.orelse)]
+        for branch in (node.body, node.orelse):
+            paths.append((yield from check_block(node, branch, values, failures)))
     else:
-        paths = [(node, node.body + node.orelse)]
-        paths.extend((handler, handler.body) for handler in node.handlers)
+        caught: dict[BindingKey, Bindings] = {}
+        normal = yield from check_block(node, node.body, values, caught)
+        if normal.continues and node.orelse:
+            normal = yield from check_block(node, node.orelse, normal.bindings, failures)
+        paths.append(normal)
+        for handler in node.handlers:
+            for incoming in caught.values() or [values]:
+                paths.append((yield from check_block(handler, handler.body, incoming, failures)))
+
     common: Bindings | None = None
-    cleanup: dict[frozenset[tuple[str, str | Dynamic]], Bindings] = {}
-    for scope, body in paths:
-        bindings = yield from check_block(scope, body, values)
+    cleanup: dict[BindingKey, Outcome] = {}
+    for bindings, continues in paths:
         if not isinstance(node, ast.If) and node.finalbody:
             key = frozenset(bindings.items())
             if key not in cleanup:
-                cleanup[key] = yield from check_block(node, node.finalbody, bindings)
-            bindings = cleanup[key]
-        if any(isinstance(stmt, (ast.Raise, ast.Return, ast.Break, ast.Continue)) for stmt in body):
-            continue
-        common = bindings if common is None else shared_bindings(common, bindings)
-    if common is not None:
-        values.clear()
-        values.update(common)
+                cleanup[key] = yield from check_block(node, node.finalbody, bindings, failures)
+            final = cleanup[key]
+            bindings = final.bindings
+            continues = continues and final.continues
+        if continues:
+            common = bindings if common is None else shared_bindings(common, bindings)
+    return Outcome(common if common is not None else values, common is not None)
 
 
 def check_block(
-    scope: ast.AST, body: list[ast.stmt], inherited: Bindings
-) -> Generator[tuple[int, str], None, Bindings]:
+    scope: ast.AST,
+    body: list[ast.stmt],
+    inherited: Bindings,
+    failures: dict[BindingKey, Bindings] | None = None,
+) -> Generator[tuple[int, str], None, Outcome]:
     if isinstance(scope, (ast.With, ast.AsyncWith)):
         values = inherited
         for item in scope.items:
@@ -209,7 +227,17 @@ def check_block(
         for name in shadowed_names(scope):
             values.pop(name, None)
     for node in body:
+        if failures is not None and (
+            isinstance(node, (ast.Raise, ast.Assert))
+            or any(
+                isinstance(expr, (ast.Call, ast.Await, ast.BinOp, ast.Subscript, ast.Attribute))
+                for expr, _ in expressions(node, values)
+            )
+        ):
+            failures[frozenset(values.items())] = values.copy()
         yield from unchecked_calls(node, values)
+        if isinstance(node, (ast.Raise, ast.Return, ast.Break, ast.Continue)):
+            return Outcome(values, False)
         if isinstance(node, ast.Assign):
             assigned = dict(pair for target in node.targets for pair in assigned_text(target, node.value, values))
             values.update(assigned)
@@ -227,14 +255,23 @@ def check_block(
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             values.pop(node.name, None)
         elif isinstance(node, (ast.If, ast.Try, ast.TryStar)):
-            yield from check_branches(node, values)
+            outcome = yield from check_branches(node, values, failures)
+            if not outcome.continues:
+                return outcome
+            values.clear()
+            values.update(outcome.bindings)
         for operand, local in comparisons(node, values):
             if is_long_output(written_text(operand, local)):
                 yield operand.lineno, "Record expected output to a file instead of writing four or more lines by hand."
         for child, block in blocks(node):
             method = isinstance(scope, ast.ClassDef) and isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
-            yield from check_block(child, block, inherited if method else values)
-    return values
+            shared = isinstance(child, (ast.With, ast.AsyncWith))
+            outcome = yield from check_block(
+                child, block, inherited if method else values, failures if shared else None
+            )
+            if shared and not outcome.continues:
+                return outcome
+    return Outcome(values, True)
 
 
 def unchecked_calls(node: ast.stmt, values: Bindings) -> Iterator[tuple[int, str]]:

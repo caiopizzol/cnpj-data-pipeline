@@ -188,3 +188,41 @@ from ..json import load as decode
 decode(file)()
 """
     assert [line for line, _ in violations(source)] == [2]
+
+
+@pytest.mark.parametrize("failure", ["raise ValueError", "parse_input()"])
+def test_handler_sees_decoder_bound_before_failure(failure: str) -> None:
+    source = f"""try:
+    from json import loads as decode
+    {failure}
+    decode = typed_factory
+except ValueError:
+    decode(data)()
+    decode = typed_factory
+decode(data)()
+"""
+    assert [line for line, _ in violations(source)] == [6]
+
+
+def test_caught_raise_keeps_the_binding_after_the_handler() -> None:
+    source = """try:
+    import json as decoder
+    raise ValueError
+except ValueError:
+    decoder.loads(data)()
+decoder.loads(data)()
+"""
+    assert [line for line, _ in violations(source)] == [5, 6]
+
+
+def test_handler_cannot_see_a_later_or_else_only_import() -> None:
+    source = """try:
+    parse_input()
+    import json as decoder
+except ValueError:
+    decoder.loads(data)()
+    loads(data)()
+else:
+    from json import loads
+"""
+    assert not list(violations(source))

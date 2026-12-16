@@ -375,3 +375,45 @@ if expected := path.read_text():
 assert result == expected
 """
     assert not list(violations(source))
+
+
+@pytest.mark.parametrize("exit_stmt", ["return", "raise ValueError", "break", "continue"])
+def test_terminating_finally_stops_only_its_enclosing_block(exit_stmt: str) -> None:
+    source = rf"""def test_output():
+    for item in items:
+        try:
+            expected = "a\nb\nc\nd"
+        finally:
+            assert output == expected
+            {exit_stmt}
+        assert output == expected
+        assert output == "a\nb\nc\nd"
+    assert result == "a\nb\nc\nd"
+"""
+    assert [line for line, _ in violations(source)] == [6, 10]
+
+
+def test_finally_that_exits_on_both_branches_stops_the_scan_of_that_path() -> None:
+    source = r"""def test_output():
+    try:
+        expected = "a\nb\nc\nd"
+    finally:
+        if invalid:
+            raise ValueError
+        else:
+            raise RuntimeError
+    assert output == expected
+"""
+    assert not list(violations(source))
+
+
+def test_exit_from_finally_propagates_through_context_manager() -> None:
+    source = r"""def test_output():
+    with context():
+        try:
+            run()
+        finally:
+            raise RuntimeError
+    assert output == "a\nb\nc\nd"
+"""
+    assert not list(violations(source))
