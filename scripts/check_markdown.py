@@ -13,7 +13,7 @@ class Package(msgspec.Struct, rename="kebab"):
 
 class ReleaseConfig(msgspec.Struct, rename="kebab"):
     changelog_path: str = "CHANGELOG.md"
-    packages: dict[str, Package] = msgspec.field(default_factory=dict)
+    packages: dict[str, Package] = msgspec.field(default_factory=dict[str, Package])
 
 
 def changelogs() -> set[Path]:
