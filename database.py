@@ -182,13 +182,13 @@ class Database:
             )
             conn.commit()
 
-    def clear_processed_files(self, directory: str):
-        """Clear all processed file records for a directory (for force re-processing)."""
+    def clear_processed_files(self, directory: str, *, keep: list[str] | None = None):
+        """Reset a forced run, keeping ambiguous history until its table is replaced."""
         conn = self.connect()
         with conn.cursor() as cur:
             cur.execute(
-                "DELETE FROM processed_files WHERE directory = %s",
-                (directory,),
+                "DELETE FROM processed_files WHERE directory = %s AND filename <> ALL(%s)",
+                (directory, keep or []),
             )
             conn.commit()
 

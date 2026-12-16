@@ -127,3 +127,17 @@ def test_return_to_previous_month_replays_replaced_shards(
     assert empty_db.get_processed_files("2024-01") == {"Cnaes.zip", "Empresas0.zip", "Empresas1.zip", "Unknown.zip"}
     assert empty_db.get_processed_files("2024-02") == set()
     assert empty_db.get_processed_files("regimes-tributarios@v1") == {"entidades-lucro-real.zip"}
+
+    empty_db.mark_processed("2024-02", "Empresas0.zip")
+    monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--month", "2024-01", "--force"])
+    with (
+        patch("main.Downloader.get_available_directories", return_value=["2024-01", "2024-02"]),
+        patch("main.Downloader.get_directory_files", return_value=["Empresas0.zip"]),
+        patch("main.Downloader._download_and_extract", side_effect=OSError("offline")),
+        pytest.raises(SystemExit) as error,
+    ):
+        main(cfg)
+    assert error.value.code == 1
+    assert empty_db.get_processed_files("2024-01") == {"Empresas0.zip", "Empresas1.zip"}
+    assert empty_db.get_processed_files("2024-02") == {"Empresas0.zip"}
+    load("2024-02", ["Empresas0.zip"])

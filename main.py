@@ -350,7 +350,7 @@ def run_ecf_postgres(
             raise ValueError("Incomplete ECF download")
 
 
-def replacement_progress(db: "Database", directory: str, processed: set[str]) -> set[str]:
+def replacement_progress(db: "Database", directory: str, *, force: bool) -> set[str]:
     """A table with markers from several months cannot be resumed safely."""
     obsolete: dict[str, list[str]] = {}
     for name in db.other_month_files(directory):
@@ -359,14 +359,18 @@ def replacement_progress(db: "Database", directory: str, processed: set[str]) ->
 
     resumed: set[str] = set()
     completed: set[str] = set()
-    for name in processed:
+    conflicting: list[str] = []
+    for name in db.get_processed_files(directory):
         if kind := get_zip_file_type(name):
             table = FILE_MAPPINGS[kind]
             if table in obsolete:
                 obsolete[table].append(name)
-            else:
+                conflicting.append(name)
+            elif not force:
                 resumed.add(table)
                 completed.add(name)
+    if force:
+        db.clear_processed_files(directory, keep=conflicting)
     db.prepare_replacement(resumed, obsolete)
     return completed
 
@@ -566,14 +570,15 @@ def main(cfg: Config | None = None) -> None:
                 )
                 logger.info(f"Parquet mode: output to {output.parquet_output_dir}")
 
-            if is_force and db:
-                logger.info(f"Force mode: clearing processed files for {tracking_directory}")
-                db.clear_processed_files(tracking_directory)
-
-            if db:
-                processed = db.get_processed_files(tracking_directory)
-                if isinstance(output, PostgresOutput) and output.loading_strategy == "replace":
-                    processed = replacement_progress(db, tracking_directory, processed)
+            if db and isinstance(output, PostgresOutput):
+                if is_force:
+                    logger.info(f"Force mode: reprocessing files for {tracking_directory}")
+                if output.loading_strategy == "replace":
+                    processed = replacement_progress(db, tracking_directory, force=is_force)
+                else:
+                    if is_force:
+                        db.clear_processed_files(tracking_directory)
+                    processed = db.get_processed_files(tracking_directory)
                 pending_files = [f for f in all_files if f not in processed]
             else:
                 pending_files = list(all_files)
