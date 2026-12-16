@@ -51,6 +51,7 @@ def test_committed_changes_and_path_named_head(repository: Path) -> None:
         ({"tests/integration/test_report.py"}, ["verify"]),
         ({"tests/test_removed.py"}, ["verify"]),
         ({"Dockerfile", "main.py"}, ["verify", "verify-image"]),
+        ({"scripts/verify-image.sh"}, ["verify", "verify-image"]),
     ],
 )
 def test_routes(paths: set[str] | None, expected: list[str]) -> None:
@@ -100,3 +101,22 @@ def test_empty_or_skipped_run_cannot_pass(repository: Path, content: str) -> Non
     fake.chmod(0o755)
     assert main(str(fake), "missing") == 1
     assert json.loads(Path(".verification/changed.json").read_text())["exit_code"] == 1
+
+
+@pytest.mark.parametrize("base", ["HEAD", "missing"])
+def test_local_image_change_requires_both_reports(repository: Path, base: str) -> None:
+    commit("Dockerfile")
+    Path("Dockerfile").write_text("changed")
+    fake = repository / ".git" / "just"
+    fake.write_text(
+        f'#!/bin/sh\ntest "$*" = "verify verify-image" || exit 9\necho "{JUNIT}" > .verification/check.xml\n'
+    )
+    fake.chmod(0o755)
+    assert main(str(fake), base) == 1
+    assert json.loads(Path(".verification/changed.json").read_text()) == {
+        "base": base,
+        "changed": ["Dockerfile"] if base == "HEAD" else None,
+        "recipes": ["verify", "verify-image"],
+        "reports": ["check.xml"],
+        "exit_code": 1,
+    }
