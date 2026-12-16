@@ -1672,3 +1672,34 @@ def test_incomplete_ecf_listing_stops_before_force_or_replace(cfg: Config, outpu
         database.return_value.clear_processed_files.assert_not_called()
         postgres.assert_not_called()
         parquet.assert_not_called()
+
+
+@pytest.mark.parametrize("typed", [False, True])
+def test_truncated_ecf_row_preserves_previous_export(cfg: Config, tmp_path: Path, typed: bool) -> None:
+    cfg.output_format = "parquet"
+    cfg.parquet_typed_output = typed
+    archive = "entidades-lucro-real.zip"
+    csv = tmp_path / "Lucro Real.csv"
+    header = "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n"
+    row = "2024,00000001000100,0,LUCRO REAL"
+    with (
+        patch("sys.argv", ["cnpj-pipeline", "--ecf"]),
+        patch("main.ECF_ZIP_PREFIXES", ("ENTIDADES-LUCRO-REAL",)),
+        patch("main.Downloader") as downloader,
+    ):
+        source = downloader.return_value
+        source.get_directory_file_metadata.return_value = [RemoteFile(archive, etag="v1")]
+        source.download_files.return_value = downloads([(csv, archive)])
+        csv.write_text(header + row + ",1\n")
+        main(cfg)
+        table = Path(cfg.parquet_output_dir) / "regimes_tributarios.parquet"
+        manifest = table.with_name(ECF_MANIFEST_FILENAME)
+        previous = table.read_bytes(), manifest.read_bytes()
+
+        source.get_directory_file_metadata.return_value = [RemoteFile(archive, etag="v2")]
+        source.download_files.return_value = downloads([(csv, archive)])
+        csv.write_text(header + row + "\n")
+        with pytest.raises(SystemExit) as error:
+            main(cfg)
+        assert error.value.code == 1
+        assert (table.read_bytes(), manifest.read_bytes()) == previous
