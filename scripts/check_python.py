@@ -5,10 +5,12 @@ import sys
 import tokenize
 from collections.abc import Generator, Iterator
 from enum import Enum, auto
+from functools import reduce
 from io import BytesIO, StringIO
 from pathlib import Path
 
 OUTPUT_LINE_LIMIT = 4
+MAX_STATES_PER_EXIT = 64
 
 
 class Dynamic(Enum):
@@ -212,6 +214,21 @@ def shared_bindings(left: Bindings, right: Bindings) -> Bindings:
     return {name: left[name] for name in left.keys() & right.keys() if equivalent_bindings(left[name], right[name])}
 
 
+def bounded_exits(paths: Exits) -> Exits:
+    if len(paths) <= MAX_STATES_PER_EXIT:
+        return paths
+    groups: dict[Exit, list[Bindings]] = {}
+    for (reason, _), bindings in paths.items():
+        groups.setdefault(reason, []).append(bindings)
+    bounded: Exits = {}
+    for reason, states in groups.items():
+        if len(states) > MAX_STATES_PER_EXIT:
+            states = [reduce(shared_bindings, states)]
+        for state in states:
+            bounded[reason, frozenset(state.items())] = state
+    return bounded
+
+
 def condition_bindings(test: ast.expr, inherited: Bindings) -> tuple[Bindings, Bindings]:
     if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
         positive, negative = condition_bindings(test.operand, inherited)
@@ -273,6 +290,7 @@ def check_branches(
                 exits[key] = bindings
         return merge_paths(paths)
 
+    pending = bounded_exits(pending)
     caught = [bindings for (reason, _), bindings in pending.items() if reason is Exit.RAISE]
     if any(handler.type is None for handler in node.handlers):
         pending = {key: bindings for key, bindings in pending.items() if key[0] is not Exit.RAISE}
@@ -292,7 +310,7 @@ def check_branches(
     for path in paths:
         if path is not None:
             pending[Exit.NORMAL, frozenset(path.items())] = path
-    for (reason, key), bindings in pending.items():
+    for (reason, key), bindings in bounded_exits(pending).items():
         if key not in cleanup:
             cleanup[key] = yield from check_block(node, node.finalbody, bindings, exits)
         final = cleanup[key]

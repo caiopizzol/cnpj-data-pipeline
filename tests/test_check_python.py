@@ -2,11 +2,12 @@ import runpy
 import subprocess
 import sys
 from pathlib import Path
+from textwrap import indent
 from unittest.mock import patch
 
 import pytest
 
-from scripts.check_python import main, violations
+from scripts.check_python import MAX_STATES_PER_EXIT, check_block, main, violations
 
 CHECK = Path(__file__).resolve().parents[1] / "scripts/check_python.py"
 
@@ -597,3 +598,31 @@ def test_outer_cleanup_only_sees_exits_that_leave_the_loop(exit_stmt: str, flagg
         assert output == expected
 """
     assert bool(list(violations(source))) is flagged
+
+
+def test_nested_cleanup_bounds_repeated_scans_and_keeps_exit_kinds_separate() -> None:
+    source = r"""expected = "a\nb\nc\nd"
+if invalid:
+    return expected
+run()
+expected = recorded
+"""
+    depth = 5
+    for level in range(depth):
+        cleanup = "".join(f'    value_{level}_{i} = "{i}"\n    run()\n' for i in range(5))
+        source = "try:\n" + indent(source, "    ") + "finally:\n" + cleanup
+    source += "    assert output == expected\nassert output == expected\n"
+    source = "def test_result():\n" + indent(source, "    ")
+    with patch("scripts.check_python.check_block", wraps=check_block) as scan:
+        assert [line for line, _ in violations(source)] == [len(source.splitlines()) - 1]
+    assert scan.call_count <= depth * (MAX_STATES_PER_EXIT + 3) + 4
+
+
+def test_many_failure_sites_preserve_shared_expectations_in_handlers() -> None:
+    body = "".join(f"    value_{i} = run()\n" for i in range(MAX_STATES_PER_EXIT + 1))
+    source = rf"""expected = "a\nb\nc\nd"
+try:
+{body}except ValueError:
+    assert output == expected
+"""
+    assert [line for line, _ in violations(source)] == [len(source.splitlines())]
