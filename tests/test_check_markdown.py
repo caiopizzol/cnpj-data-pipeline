@@ -1,9 +1,12 @@
+import runpy
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from scripts.check_markdown import problems
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts/check_markdown.py"
 
 
 @pytest.fixture
@@ -14,9 +17,23 @@ def docs(repository: Path) -> Path:
     return repository
 
 
-def test_missing_list_fails(docs: Path) -> None:
+@pytest.mark.usefixtures("docs")
+def test_cli_is_silent_on_success(capsys: pytest.CaptureFixture[str]) -> None:
+    runpy.run_path(str(SCRIPT), run_name="__main__")
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert output.err == ""
+
+
+def test_cli_reports_missing_list_and_exits_with_error(docs: Path, capsys: pytest.CaptureFixture[str]) -> None:
     (docs / "markdown-limits.txt").unlink()
-    assert "markdown-limits.txt is missing" in next(problems())
+    with pytest.raises(SystemExit) as error:
+        runpy.run_path(str(SCRIPT), run_name="__main__")
+    assert error.value.code == 1
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "markdown-limits.txt is missing" in output.err
+    assert "Only add files or raise limits for text a person requested." in output.err
 
 
 def test_generated_changelog_is_exempt(docs: Path) -> None:
