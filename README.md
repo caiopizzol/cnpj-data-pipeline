@@ -112,7 +112,9 @@ Para manter a base atualizada, configure um cron job ou outro scheduler para exe
 
 Agende `just run --ecf` separadamente. A ECF não usa `--month`. A carga exige os quatro grupos de arquivos (Real, Presumido, Arbitrado e Imunes/Isentas) antes de substituir dados. A retomada considera os nomes dos arquivos e os metadados disponíveis no WebDAV. Se a fonte mudar o conteúdo sem alterar esses dados, use `just run --ecf --force`.
 
-No PostgreSQL, cada versão da ECF substitui a anterior por completo. O pipeline carrega os arquivos em uma tabela temporária e publica os dados e o registro da carga na mesma transação. Se a carga falhar, a versão anterior continua válida. A próxima tentativa reprocessa todos os arquivos da ECF.
+No PostgreSQL, cada versão da ECF substitui a anterior por completo. O pipeline carrega os arquivos em uma tabela temporária e publica os dados e o registro da carga na mesma transação. Se a carga falhar, a versão anterior continua válida.
+
+Se a carga de uma nova versão falhar, rode `just run --ecf` de novo para reprocessar todos os arquivos. Se você usou `--force`, repita `just run --ecf --force`. Sem essa opção, o pipeline pode considerar a versão já processada se os nomes e metadados dos arquivos continuarem iguais.
 
 Em `upsert`, o pipeline usa `DELETE` para manter a versão anterior disponível para leitura até o fim da transação. Em `replace`, usa `TRUNCATE`, que bloqueia leituras durante a publicação. Reserve espaço para a tabela temporária e as duas versões dos dados.
 
