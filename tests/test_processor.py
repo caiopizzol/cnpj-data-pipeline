@@ -449,7 +449,9 @@ class TestSocioId:
 
         result = transform(df, "SOCIOCSV")
 
-        uuid.UUID(result["socio_id"][0])
+        ids: list[object] = result["socio_id"].to_list()
+        assert isinstance(ids[0], str)
+        uuid.UUID(ids[0])
 
     @pytest.mark.parametrize(
         "name", ["", "alice", "ação café", "𐐨", "long" * 10_000], ids=["empty", "ascii", "accents", "unicode", "long"]

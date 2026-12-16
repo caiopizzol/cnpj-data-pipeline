@@ -4,8 +4,11 @@ import json
 import runpy
 from contextlib import closing
 from pathlib import Path
+from typing import TypedDict
 from unittest.mock import patch
+from uuid import UUID
 
+import msgspec
 import polars as pl
 import psycopg2
 import pytest
@@ -16,6 +19,18 @@ from tests.integration.support import FIXTURES_DIR
 
 URL = "postgresql://postgres:postgres@localhost:5435/postgres"
 pytestmark = pytest.mark.usefixtures("postgres_available")
+
+
+class Measurement(TypedDict):
+    rows: int
+    stored_rows: int
+    duplicate_rows: int
+    batches: int
+    writing_seconds: float
+    processing_seconds: float
+    total_seconds: float
+    peak_client_rss_bytes_before_verification: int
+    postgres_settings: dict[str, dict[str, str | None]]
 
 
 def databases() -> set[str]:
@@ -30,8 +45,8 @@ def test_measure_real_source(tmp_path: Path, strategy: str, name: str) -> None:
     before = databases()
     output = tmp_path / "result"
     result = measure(FIXTURES_DIR / name, output, 50, strategy, URL)
-    report = json.loads((output / "measurement.json").read_text())
-    assert report == result
+    report = msgspec.json.decode((output / "measurement.json").read_bytes(), type=Measurement)
+    assert json.loads((output / "measurement.json").read_text()) == result
     assert report["rows"] == report["stored_rows"]
     assert report["duplicate_rows"] == 0
     assert report["batches"] > 1
@@ -40,7 +55,7 @@ def test_measure_real_source(tmp_path: Path, strategy: str, name: str) -> None:
     assert report["total_seconds"] >= report["writing_seconds"] + report["processing_seconds"]
     assert report["peak_client_rss_bytes_before_verification"] > 0
     assert report["postgres_settings"]["fsync"]["value"] == "on"
-    assert URL not in json.dumps(report)
+    assert URL not in (output / "measurement.json").read_text()
     assert databases() == before
 
 
@@ -49,7 +64,7 @@ def test_identical_duplicates_are_counted(tmp_path: Path, strategy: str) -> None
     source = tmp_path / "CNAECSV.csv"
     source.write_text('"01";"Café"\n' * 10000, encoding="iso-8859-1")
     measure(source, tmp_path / "result", 50, strategy, URL)
-    report = json.loads((tmp_path / "result/measurement.json").read_text())
+    report = msgspec.json.decode((tmp_path / "result/measurement.json").read_bytes(), type=Measurement)
     assert report["rows"] == 10000
     assert report["stored_rows"] == 1
     assert report["duplicate_rows"] == 9999
@@ -126,7 +141,7 @@ def test_does_not_adopt_or_drop_existing_database() -> None:
     with temporary_database(URL) as owned:
         name = owned.connect().info.dbname
         with patch("scripts.benchmark_postgres.uuid4") as identifier:
-            identifier.return_value.hex = name.removeprefix("cnpj_benchmark_")
+            identifier.return_value = UUID(name.removeprefix("cnpj_benchmark_"))
             with pytest.raises(psycopg2.errors.DuplicateDatabase):
                 with temporary_database(URL):
                     pytest.fail("collision must fail")

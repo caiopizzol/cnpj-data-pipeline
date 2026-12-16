@@ -208,6 +208,19 @@ def measure(source: Path, output: Path, batch_size: int, typed: bool) -> dict[st
     return result
 
 
+class Arguments(argparse.Namespace):
+    command: str
+    month: str
+    archive: str
+    work_dir: Path
+    rows: int
+    base_url: str
+    source: Path
+    output: Path
+    batch_size: int
+    typed: bool
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -222,13 +235,13 @@ def main() -> None:
     run_parser.add_argument("output", type=Path)
     run_parser.add_argument("--batch-size", type=int, default=500_000)
     run_parser.add_argument("--typed", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(namespace=Arguments())
     if args.command == "prepare":
         config = Config(database_url="", temp_dir=str(args.work_dir), base_url=args.base_url, download_workers=1)
         result = prepare(config, args.month, args.archive, args.rows)
     else:
         result = measure(args.source, args.output, args.batch_size, args.typed)
-    print(json.dumps(result, indent=2))
+    sys.stdout.write(json.dumps(result, indent=2) + "\n")
 
 
 if __name__ == "__main__":

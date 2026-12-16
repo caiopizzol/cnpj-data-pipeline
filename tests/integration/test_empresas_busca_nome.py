@@ -1,3 +1,4 @@
+import msgspec
 import pytest
 
 from database import Database
@@ -63,7 +64,7 @@ class TestRecipeEmpresasBuscaNome:
                 FROM empresas_busca_nome
                 LIMIT 10
             """)
-            rows = cur.fetchall()
+            rows = msgspec.convert(cur.fetchall(), type=list[tuple[str, str, str, str]])
             assert rows, "no rows to verify cnpj concatenation"
             for cnpj, basico, ordem, dv in rows:
                 assert cnpj == basico + ordem + dv, f"{cnpj} != {basico}+{ordem}+{dv}"
@@ -79,7 +80,7 @@ class TestRecipeEmpresasBuscaNome:
                   AND municipio_nome IS NOT NULL
             """)
             count = fetch_row(cur)[0]
-            assert count > 0, "no rows have both cnae_descricao and municipio_nome joined"
+            assert isinstance(count, int) and count > 0, "no rows have both cnae_descricao and municipio_nome joined"
 
     def test_expected_indexes_exist(self, test_db: Database) -> None:
         """Check the default indexes and the order and collation of their prefix keys."""
@@ -88,7 +89,7 @@ class TestRecipeEmpresasBuscaNome:
                 SELECT indexname, indexdef FROM pg_indexes
                 WHERE tablename = 'empresas_busca_nome'
             """)
-            definitions = dict(cur.fetchall())
+            definitions = dict(msgspec.convert(cur.fetchall(), type=list[tuple[str, str]]))
 
         expected = {
             "pk_empresas_busca_nome",

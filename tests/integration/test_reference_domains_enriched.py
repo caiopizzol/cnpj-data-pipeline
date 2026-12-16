@@ -99,7 +99,7 @@ class TestRecipeReferenceDomainsEnriched:
         assert descricao == ENRICHED_SUPPLEMENTAL_MOTIVO_32, repr(descricao)
         assert source_kind == "serpro_dominio"
         assert is_supplemental is True
-        assert source_url and source_url.startswith("https://bcadastros.serpro.gov.br/")
+        assert isinstance(source_url, str) and source_url.startswith("https://bcadastros.serpro.gov.br/")
         assert confidence == "high"
 
     def test_pais_supplemental_codes(self, test_db: Database) -> None:

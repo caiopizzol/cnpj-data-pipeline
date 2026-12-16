@@ -1,3 +1,4 @@
+import msgspec
 import pytest
 
 from database import Database
@@ -56,7 +57,7 @@ class TestRecipeEmpresaDetalhe:
                 FROM empresa_detalhe
                 LIMIT 10
             """)
-            for cnpj, basico, ordem, dv in cur.fetchall():
+            for cnpj, basico, ordem, dv in msgspec.convert(cur.fetchall(), type=list[tuple[str, str, str, str]]):
                 assert cnpj == basico + ordem + dv, f"{cnpj} != {basico}+{ordem}+{dv}"
                 assert len(cnpj) == 14, f"cnpj wrong length: {cnpj}"
 
@@ -71,7 +72,7 @@ class TestRecipeEmpresaDetalhe:
                   AND natureza_juridica_descricao IS NOT NULL
             """)
             count = fetch_row(cur)[0]
-            assert count > 0, "No rows have all reference descriptions joined"
+            assert isinstance(count, int) and count > 0, "No rows have all reference descriptions joined"
 
     def test_enriched_motivo_description_resolves(self, test_db: Database) -> None:
         """The crafted motivo-32 estabelecimento (cnpj_basico 99000001) gets its
@@ -116,7 +117,8 @@ class TestRecipeEmpresaDetalhe:
             assert fetch_row(cur) == ("36", "Gerente-Delegado"), "legacy code 36 should resolve"
 
             cur.execute("SELECT COUNT(*) FROM empresa_detalhe WHERE qualificacao_responsavel_descricao IS NOT NULL")
-            assert fetch_row(cur)[0] > 0, "no qualificacao_responsavel descriptions resolved"
+            count = fetch_row(cur)[0]
+            assert isinstance(count, int) and count > 0, "no qualificacao_responsavel descriptions resolved"
 
     def test_dados_simples_columns_present(self, test_db: Database) -> None:
         """dados_simples LEFT JOIN should expose raw columns. Some rows may

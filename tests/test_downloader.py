@@ -25,6 +25,7 @@ from downloader import (
     RemoteFile,
 )
 from processor import process_file
+from tests.mocks import mock_member
 
 
 def _webdav_xml(entries: list[str]) -> bytes:
@@ -211,7 +212,9 @@ class TestGetAvailableDirectories:
         """Test that HTTP errors (404, 500) are propagated."""
         with patch("requests.request") as mock_req:
             mock_req.return_value = MagicMock()
-            mock_req.return_value.raise_for_status.side_effect = requests.exceptions.HTTPError("404")
+            mock_member(
+                mock_member(mock_req, "return_value"), "raise_for_status"
+            ).side_effect = requests.exceptions.HTTPError("404")
 
             with pytest.raises(requests.exceptions.HTTPError):
                 downloader.get_available_directories()
@@ -256,7 +259,9 @@ class TestGetDirectoryFiles:
         """Test that HTTP errors are propagated."""
         with patch("requests.request") as mock_req:
             mock_req.return_value = MagicMock()
-            mock_req.return_value.raise_for_status.side_effect = requests.exceptions.HTTPError("404")
+            mock_member(
+                mock_member(mock_req, "return_value"), "raise_for_status"
+            ).side_effect = requests.exceptions.HTTPError("404")
 
             with pytest.raises(requests.exceptions.HTTPError):
                 downloader.get_directory_files("2024-03")

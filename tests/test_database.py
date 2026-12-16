@@ -1,7 +1,7 @@
 """Tests for database module."""
 
+from io import BytesIO
 from pathlib import Path
-from typing import cast
 from unittest.mock import MagicMock, patch
 
 import polars as pl
@@ -9,12 +9,34 @@ import psycopg2
 import pytest
 
 from database import ECF_SCHEMA_SQL, Database
+from tests.mocks import mock_member
+
+
+def statements(cursor: MagicMock) -> list[str]:
+    result: list[str] = []
+    for call in mock_member(cursor, "execute").call_args_list:
+        args: tuple[object, ...] = call.args
+        assert isinstance(args[0], str)
+        result.append(args[0])
+    return result
 
 
 class DatabaseProbe(Database):
     get_primary_keys = Database._get_primary_keys
     copy_dataframe = Database._copy_dataframe
     upsert_from_temp = Database._upsert_from_temp
+
+    @property
+    def mock_conn(self) -> MagicMock:
+        assert isinstance(self.conn, MagicMock)
+        return self.conn
+
+    def mock_cursor(self) -> MagicMock:
+        cursor = MagicMock()
+        context = MagicMock()
+        context.__enter__ = MagicMock(return_value=cursor)
+        mock_member(self.mock_conn, "cursor").return_value = context
+        return cursor
 
     @property
     def truncated_tables(self) -> set[str]:
@@ -46,7 +68,7 @@ class TestConnect:
         assert db.connect() is mock_conn
 
         assert db.conn is mock_conn
-        assert mock_conn.autocommit is False
+        assert vars(mock_conn)["autocommit"] is False
 
     @patch("database.psycopg2.connect")
     def test_passes_dsn_verbatim(self, mock_connect: MagicMock, db: DatabaseProbe) -> None:
@@ -110,11 +132,11 @@ class TestDisconnect:
     """Test connection cleanup."""
 
     def test_closes_connection(self, connected_db: DatabaseProbe) -> None:
-        conn = cast(MagicMock, connected_db.conn)
+        conn = connected_db.mock_conn
 
         connected_db.disconnect()
 
-        conn.close.assert_called_once()
+        mock_member(conn, "close").assert_called_once()
         assert connected_db.conn is None
 
     def test_noop_when_not_connected(self, db: DatabaseProbe) -> None:
@@ -125,10 +147,8 @@ class TestEnsureSchema:
     """Test schema bootstrap for published images pointing at a fresh Postgres."""
 
     def _mock_cursor(self, db: DatabaseProbe, fetchone_value: tuple[str | None]):
-        mock_cur = MagicMock()
-        mock_cur.fetchone.return_value = fetchone_value
-        cast(MagicMock, db.conn).cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
-        cast(MagicMock, db.conn).cursor.return_value.__exit__ = MagicMock(return_value=False)
+        mock_cur = db.mock_cursor()
+        mock_member(mock_cur, "fetchone").return_value = fetchone_value
         return mock_cur
 
     def test_noop_when_tables_exist(self, connected_db: DatabaseProbe) -> None:
@@ -136,49 +156,45 @@ class TestEnsureSchema:
 
         connected_db.ensure_schema()
 
-        assert mock_cur.execute.call_count == 1
-        assert "to_regclass" in mock_cur.execute.call_args[0][0]
-        cast(MagicMock, connected_db.conn).commit.assert_not_called()
+        assert mock_member(mock_cur, "execute").call_count == 1
+        assert "to_regclass" in statements(mock_cur)[-1]
+        mock_member(connected_db.mock_conn, "commit").assert_not_called()
 
     def test_applies_initial_sql_when_missing(self, connected_db: DatabaseProbe) -> None:
         mock_cur = self._mock_cursor(connected_db, (None,))
 
         connected_db.ensure_schema()
 
-        assert mock_cur.execute.call_count == 2
-        ddl = mock_cur.execute.call_args_list[1][0][0]
+        assert mock_member(mock_cur, "execute").call_count == 2
+        ddl = statements(mock_cur)[1]
         assert "CREATE TABLE IF NOT EXISTS processed_files" in ddl
-        cast(MagicMock, connected_db.conn).commit.assert_called_once()
+        mock_member(connected_db.mock_conn, "commit").assert_called_once()
 
     def test_rollback_on_error(self, connected_db: DatabaseProbe) -> None:
         mock_cur = self._mock_cursor(connected_db, (None,))
-        mock_cur.execute.side_effect = [None, Exception("bad sql")]
+        mock_member(mock_cur, "execute").side_effect = [None, Exception("bad sql")]
 
         with pytest.raises(Exception, match="bad sql"):
             connected_db.ensure_schema()
 
-        cast(MagicMock, connected_db.conn).rollback.assert_called_once()
-        cast(MagicMock, connected_db.conn).commit.assert_not_called()
+        mock_member(connected_db.mock_conn, "rollback").assert_called_once()
+        mock_member(connected_db.mock_conn, "commit").assert_not_called()
 
 
 class TestGetProcessedFiles:
     """Test processed file tracking."""
 
     def test_returns_set_of_filenames(self, connected_db: DatabaseProbe) -> None:
-        mock_cur = MagicMock()
-        mock_cur.fetchall.return_value = [("file1.zip",), ("file2.zip",)]
-        cast(MagicMock, connected_db.conn).cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
-        cast(MagicMock, connected_db.conn).cursor.return_value.__exit__ = MagicMock(return_value=False)
+        mock_cur = connected_db.mock_cursor()
+        mock_member(mock_cur, "fetchall").return_value = [("file1.zip",), ("file2.zip",)]
 
         result = connected_db.get_processed_files("2024-01")
 
         assert result == {"file1.zip", "file2.zip"}
 
     def test_raises_on_error(self, connected_db: DatabaseProbe) -> None:
-        mock_cur = MagicMock()
-        mock_cur.execute.side_effect = psycopg2.OperationalError("connection lost")
-        cast(MagicMock, connected_db.conn).cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
-        cast(MagicMock, connected_db.conn).cursor.return_value.__exit__ = MagicMock(return_value=False)
+        mock_cur = connected_db.mock_cursor()
+        mock_member(mock_cur, "execute").side_effect = psycopg2.OperationalError("connection lost")
 
         with pytest.raises(psycopg2.OperationalError):
             connected_db.get_processed_files("2024-01")
@@ -188,51 +204,45 @@ class TestMarkProcessed:
     """Test marking files as processed."""
 
     def test_inserts_and_commits(self, connected_db: DatabaseProbe) -> None:
-        mock_cur = MagicMock()
-        cast(MagicMock, connected_db.conn).cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
-        cast(MagicMock, connected_db.conn).cursor.return_value.__exit__ = MagicMock(return_value=False)
+        mock_cur = connected_db.mock_cursor()
 
         connected_db.mark_processed("2024-01", "file.zip")
 
-        mock_cur.execute.assert_called_once()
-        assert "INSERT INTO processed_files" in mock_cur.execute.call_args[0][0]
-        cast(MagicMock, connected_db.conn).commit.assert_called_once()
+        mock_member(mock_cur, "execute").assert_called_once()
+        assert "INSERT INTO processed_files" in statements(mock_cur)[-1]
+        mock_member(connected_db.mock_conn, "commit").assert_called_once()
 
 
 class TestClearProcessedFiles:
     """Test clearing processed file records."""
 
     def test_deletes_and_commits(self, connected_db: DatabaseProbe) -> None:
-        mock_cur = MagicMock()
-        cast(MagicMock, connected_db.conn).cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
-        cast(MagicMock, connected_db.conn).cursor.return_value.__exit__ = MagicMock(return_value=False)
+        mock_cur = connected_db.mock_cursor()
 
         connected_db.clear_processed_files("2024-01")
 
-        mock_cur.execute.assert_called_once()
-        assert "DELETE FROM processed_files" in mock_cur.execute.call_args[0][0]
-        cast(MagicMock, connected_db.conn).commit.assert_called_once()
+        mock_member(mock_cur, "execute").assert_called_once()
+        assert "DELETE FROM processed_files" in statements(mock_cur)[-1]
+        mock_member(connected_db.mock_conn, "commit").assert_called_once()
 
 
 class TestTruncateTable:
     """Test explicit table truncation for parallel processing."""
 
     def test_truncates_and_tracks(self, connected_db: DatabaseProbe) -> None:
-        mock_cur = MagicMock()
-        cast(MagicMock, connected_db.conn).cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
-        cast(MagicMock, connected_db.conn).cursor.return_value.__exit__ = MagicMock(return_value=False)
+        mock_cur = connected_db.mock_cursor()
 
         connected_db.truncate_tables({"socios", "empresas"})
 
-        mock_cur.execute.assert_called_once()
-        assert mock_cur.execute.call_args[0][0] == "TRUNCATE TABLE empresas, socios"
-        cast(MagicMock, connected_db.conn).commit.assert_called_once()
+        mock_member(mock_cur, "execute").assert_called_once()
+        assert statements(mock_cur)[-1] == "TRUNCATE TABLE empresas, socios"
+        mock_member(connected_db.mock_conn, "commit").assert_called_once()
         assert {"empresas", "socios"} <= connected_db.truncated_tables
 
     def test_truncate_nothing_skips_the_database(self, connected_db: DatabaseProbe) -> None:
         connected_db.truncate_tables(set())
 
-        cast(MagicMock, connected_db.conn).cursor.assert_not_called()
+        mock_member(connected_db.mock_conn, "cursor").assert_not_called()
 
     def test_pre_truncated_constructor_param(self) -> None:
         """Database should accept pre_truncated tables via constructor."""
@@ -248,39 +258,35 @@ class TestBulkUpsert:
 
         connected_db.bulk_upsert(df, "test_table", ["col"])
 
-        cast(MagicMock, connected_db.conn).cursor.assert_not_called()
+        mock_member(connected_db.mock_conn, "cursor").assert_not_called()
 
     def test_happy_path_sequence(self, connected_db: DatabaseProbe) -> None:
         """Verify: create temp → copy → get PKs → upsert → commit."""
         df = pl.DataFrame({"codigo": ["001"], "descricao": ["Test"]})
-        mock_cur = MagicMock()
-        mock_cur.fetchall.return_value = [("codigo",)]
-        cast(MagicMock, connected_db.conn).cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
-        cast(MagicMock, connected_db.conn).cursor.return_value.__exit__ = MagicMock(return_value=False)
+        mock_cur = connected_db.mock_cursor()
+        mock_member(mock_cur, "fetchall").return_value = [("codigo",)]
 
         connected_db.bulk_upsert(df, "cnaes", ["codigo", "descricao"])
 
-        calls = mock_cur.execute.call_args_list
-        assert "CREATE TEMP TABLE" in calls[0][0][0]
-        mock_cur.copy_expert.assert_called_once()
-        assert "COPY" in mock_cur.copy_expert.call_args[0][0]
-        assert "pg_index" in calls[1][0][0]
-        assert "INSERT INTO cnaes" in calls[2][0][0]
-        assert "ON CONFLICT" in calls[2][0][0]
-        cast(MagicMock, connected_db.conn).commit.assert_called_once()
+        calls = statements(mock_cur)
+        assert "CREATE TEMP TABLE" in calls[0]
+        mock_member(mock_cur, "copy_expert").assert_called_once()
+        assert "COPY" in mock_member(mock_cur, "copy_expert").call_args[0][0]
+        assert "pg_index" in calls[1]
+        assert "INSERT INTO cnaes" in calls[2]
+        assert "ON CONFLICT" in calls[2]
+        mock_member(connected_db.mock_conn, "commit").assert_called_once()
 
     def test_rollback_on_error(self, connected_db: DatabaseProbe) -> None:
         df = pl.DataFrame({"codigo": ["001"]})
-        mock_cur = MagicMock()
-        mock_cur.execute.side_effect = Exception("DB error")
-        cast(MagicMock, connected_db.conn).cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
-        cast(MagicMock, connected_db.conn).cursor.return_value.__exit__ = MagicMock(return_value=False)
+        mock_cur = connected_db.mock_cursor()
+        mock_member(mock_cur, "execute").side_effect = Exception("DB error")
 
         with pytest.raises(Exception, match="DB error"):
             connected_db.bulk_upsert(df, "cnaes", ["codigo"])
 
-        cast(MagicMock, connected_db.conn).rollback.assert_called_once()
-        cast(MagicMock, connected_db.conn).commit.assert_not_called()
+        mock_member(connected_db.mock_conn, "rollback").assert_called_once()
+        mock_member(connected_db.mock_conn, "commit").assert_not_called()
 
 
 class TestBulkInsert:
@@ -291,20 +297,18 @@ class TestBulkInsert:
 
         connected_db.bulk_insert(df, "test_table", ["col"])
 
-        cast(MagicMock, connected_db.conn).cursor.assert_not_called()
+        mock_member(connected_db.mock_conn, "cursor").assert_not_called()
 
     def test_truncates_on_first_batch(self, connected_db: DatabaseProbe) -> None:
         df = pl.DataFrame({"codigo": ["001"]})
-        mock_cur = MagicMock()
-        cast(MagicMock, connected_db.conn).cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
-        cast(MagicMock, connected_db.conn).cursor.return_value.__exit__ = MagicMock(return_value=False)
+        mock_cur = connected_db.mock_cursor()
 
         connected_db.bulk_insert(df, "cnaes", ["codigo"])
 
-        calls = [c[0][0] for c in mock_cur.execute.call_args_list]
+        calls = statements(mock_cur)
         assert any("TRUNCATE" in c for c in calls)
-        mock_cur.copy_expert.assert_called_once()
-        cast(MagicMock, connected_db.conn).commit.assert_called_once()
+        mock_member(mock_cur, "copy_expert").assert_called_once()
+        mock_member(connected_db.mock_conn, "commit").assert_called_once()
 
     def test_does_not_truncate_target_on_second_batch(self, connected_db: DatabaseProbe) -> None:
         """The target table must only be truncated on the first batch.
@@ -316,30 +320,26 @@ class TestBulkInsert:
         not fire twice.
         """
         df = pl.DataFrame({"codigo": ["001"]})
-        mock_cur = MagicMock()
-        cast(MagicMock, connected_db.conn).cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
-        cast(MagicMock, connected_db.conn).cursor.return_value.__exit__ = MagicMock(return_value=False)
+        mock_cur = connected_db.mock_cursor()
 
         connected_db.bulk_insert(df, "cnaes", ["codigo"])
         mock_cur.reset_mock()
-        cast(MagicMock, connected_db.conn).reset_mock()
+        connected_db.mock_conn.reset_mock()
 
         connected_db.bulk_insert(df, "cnaes", ["codigo"])
 
-        calls = [c[0][0] for c in mock_cur.execute.call_args_list]
+        calls = statements(mock_cur)
         assert not any("TRUNCATE TABLE cnaes" in c for c in calls)
 
     def test_rollback_on_error(self, connected_db: DatabaseProbe) -> None:
         df = pl.DataFrame({"codigo": ["001"]})
-        mock_cur = MagicMock()
-        mock_cur.execute.side_effect = Exception("DB error")
-        cast(MagicMock, connected_db.conn).cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
-        cast(MagicMock, connected_db.conn).cursor.return_value.__exit__ = MagicMock(return_value=False)
+        mock_cur = connected_db.mock_cursor()
+        mock_member(mock_cur, "execute").side_effect = Exception("DB error")
 
         with pytest.raises(Exception, match="DB error"):
             connected_db.bulk_insert(df, "cnaes", ["codigo"])
 
-        cast(MagicMock, connected_db.conn).rollback.assert_called_once()
+        mock_member(connected_db.mock_conn, "rollback").assert_called_once()
 
 
 class TestGetPrimaryKeys:
@@ -347,14 +347,14 @@ class TestGetPrimaryKeys:
 
     def test_queries_and_caches(self, connected_db: DatabaseProbe) -> None:
         mock_cur = MagicMock()
-        mock_cur.fetchall.return_value = [("cnpj_basico",), ("cnpj_ordem",)]
+        mock_member(mock_cur, "fetchall").return_value = [("cnpj_basico",), ("cnpj_ordem",)]
 
         result1 = connected_db.get_primary_keys(mock_cur, "estabelecimentos")
         result2 = connected_db.get_primary_keys(mock_cur, "estabelecimentos")
 
         assert result1 == ["cnpj_basico", "cnpj_ordem"]
         assert result2 == ["cnpj_basico", "cnpj_ordem"]
-        assert mock_cur.execute.call_count == 1
+        assert mock_member(mock_cur, "execute").call_count == 1
 
 
 class TestCopyToTemp:
@@ -366,8 +366,10 @@ class TestCopyToTemp:
 
         connected_db.copy_dataframe(mock_cur, df, "temp_table", ["col"])
 
-        copy_call = mock_cur.copy_expert.call_args
-        csv_buffer = copy_call[0][1]
+        copy_call = mock_member(mock_cur, "copy_expert").call_args
+        args: tuple[object, ...] = copy_call.args
+        csv_buffer = args[1]
+        assert isinstance(csv_buffer, BytesIO)
         content = csv_buffer.read()
         assert b"\x00" not in content
         assert b"helloworld" in content
@@ -381,7 +383,7 @@ class TestUpsertFromTemp:
 
         connected_db.upsert_from_temp(mock_cur, "temp_tbl", "cnaes", ["codigo", "descricao"], ["codigo"])
 
-        sql = mock_cur.execute.call_args[0][0]
+        sql = statements(mock_cur)[-1]
         assert 'ON CONFLICT ("codigo")' in sql
         assert '"descricao" = EXCLUDED."descricao"' in sql
         assert "data_atualizacao = CURRENT_TIMESTAMP" in sql
@@ -391,7 +393,7 @@ class TestUpsertFromTemp:
 
         connected_db.upsert_from_temp(mock_cur, "temp_tbl", "test", ["id"], ["id"])
 
-        sql = mock_cur.execute.call_args[0][0]
+        sql = statements(mock_cur)[-1]
         assert "DO NOTHING" in sql
         assert "DO UPDATE" not in sql
 
@@ -406,88 +408,80 @@ def test_connect_rejects_nonpositive_retry_budget(retry_attempts: int) -> None:
 
 
 def test_schema_query_without_row_fails(connected_db: DatabaseProbe) -> None:
-    conn = cast(MagicMock, connected_db.conn)
-    conn.cursor.return_value.__enter__.return_value.fetchone.return_value = None
+    conn = connected_db.mock_conn
+    mock_member(connected_db.mock_cursor(), "fetchone").return_value = None
     with pytest.raises(RuntimeError, match="Schema query returned no row"):
         connected_db.ensure_schema()
-    conn.rollback.assert_called_once()
+    mock_member(conn, "rollback").assert_called_once()
 
 
 def test_ensure_schema_monthly_only_checks_processed_files(connected_db: DatabaseProbe) -> None:
     """Monthly runs must not replay initial.sql when processed_files already exists."""
-    mock_cur = MagicMock()
-    mock_cur.fetchone.return_value = ("processed_files",)
-    conn = cast(MagicMock, connected_db.conn)
-    conn.cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
-    conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
+    mock_cur = connected_db.mock_cursor()
+    mock_member(mock_cur, "fetchone").return_value = ("processed_files",)
+    conn = connected_db.mock_conn
 
     connected_db.ensure_schema(include_ecf=False)
 
-    assert mock_cur.execute.call_count == 1
-    check_sql = mock_cur.execute.call_args_list[0][0][0]
+    assert mock_member(mock_cur, "execute").call_count == 1
+    check_sql = statements(mock_cur)[0]
     assert "to_regclass('processed_files')" in check_sql
     assert "regimes_tributarios" not in check_sql
-    conn.commit.assert_not_called()
+    mock_member(conn, "commit").assert_not_called()
 
 
 def test_ensure_schema_ecf_upgrades_existing_db_with_ecf_ddl_only(connected_db: DatabaseProbe) -> None:
     """When processed_files exists but regimes_tributarios is absent, apply only ECF DDL."""
-    mock_cur = MagicMock()
-    mock_cur.fetchone.return_value = ("processed_files", None)
-    conn = cast(MagicMock, connected_db.conn)
-    conn.cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
-    conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
+    mock_cur = connected_db.mock_cursor()
+    mock_member(mock_cur, "fetchone").return_value = ("processed_files", None)
+    conn = connected_db.mock_conn
 
     connected_db.ensure_schema(include_ecf=True)
 
-    assert mock_cur.execute.call_count == 2
-    check_sql = mock_cur.execute.call_args_list[0][0][0]
+    assert mock_member(mock_cur, "execute").call_count == 2
+    check_sql = statements(mock_cur)[0]
     assert "to_regclass('processed_files')" in check_sql
     assert "to_regclass('regimes_tributarios')" in check_sql
-    ddl = mock_cur.execute.call_args_list[1][0][0]
+    ddl = statements(mock_cur)[1]
     assert "CREATE TABLE IF NOT EXISTS regimes_tributarios" in ddl
     assert "idx_regimes_tributarios_cnpj_basico" in ddl
     assert "idx_regimes_tributarios_ano" in ddl
     assert "estabelecimentos" not in ddl
     assert "socios" not in ddl
-    conn.commit.assert_called_once()
+    mock_member(conn, "commit").assert_called_once()
 
 
 def test_ensure_schema_ecf_noop_when_both_tables_exist(connected_db: DatabaseProbe) -> None:
-    mock_cur = MagicMock()
-    mock_cur.fetchone.return_value = ("processed_files", "regimes_tributarios")
-    conn = cast(MagicMock, connected_db.conn)
-    conn.cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
-    conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
+    mock_cur = connected_db.mock_cursor()
+    mock_member(mock_cur, "fetchone").return_value = ("processed_files", "regimes_tributarios")
+    conn = connected_db.mock_conn
 
     connected_db.ensure_schema(include_ecf=True)
 
-    assert mock_cur.execute.call_count == 1
-    conn.commit.assert_not_called()
+    assert mock_member(mock_cur, "execute").call_count == 1
+    mock_member(conn, "commit").assert_not_called()
 
 
 def test_ensure_schema_ecf_applies_initial_sql_on_fresh_db(connected_db: DatabaseProbe) -> None:
-    mock_cur = MagicMock()
-    mock_cur.fetchone.return_value = (None, None)
-    conn = cast(MagicMock, connected_db.conn)
-    conn.cursor.return_value.__enter__ = MagicMock(return_value=mock_cur)
-    conn.cursor.return_value.__exit__ = MagicMock(return_value=False)
+    mock_cur = connected_db.mock_cursor()
+    mock_member(mock_cur, "fetchone").return_value = (None, None)
+    conn = connected_db.mock_conn
 
     connected_db.ensure_schema(include_ecf=True)
 
-    assert mock_cur.execute.call_count == 2
-    ddl = mock_cur.execute.call_args_list[1][0][0]
+    assert mock_member(mock_cur, "execute").call_count == 2
+    ddl = statements(mock_cur)[1]
     assert "CREATE TABLE IF NOT EXISTS processed_files" in ddl
     assert "CREATE TABLE IF NOT EXISTS regimes_tributarios" in ddl
-    conn.commit.assert_called_once()
+    mock_member(conn, "commit").assert_called_once()
 
 
 def test_ensure_schema_ecf_fails_when_query_returns_no_row(connected_db: DatabaseProbe) -> None:
-    conn = cast(MagicMock, connected_db.conn)
-    conn.cursor.return_value.__enter__.return_value.fetchone.return_value = None
+    conn = connected_db.mock_conn
+    mock_member(connected_db.mock_cursor(), "fetchone").return_value = None
     with pytest.raises(RuntimeError, match="Schema query returned no row"):
         connected_db.ensure_schema(include_ecf=True)
-    conn.rollback.assert_called_once()
+    mock_member(conn, "rollback").assert_called_once()
 
 
 def test_ecf_schema_sql_matches_initial_sql() -> None:
@@ -495,3 +489,10 @@ def test_ecf_schema_sql_matches_initial_sql() -> None:
     initial_sql = (Path(__file__).resolve().parent.parent / "initial.sql").read_text(encoding="utf-8")
     for statement in (part.strip() for part in ECF_SCHEMA_SQL.strip().split(";") if part.strip()):
         assert f"{statement};" in initial_sql
+
+
+@pytest.mark.parametrize("row", [(), (None,), (1,), ("one", "two")])
+def test_rejects_invalid_filename_rows(connected_db: DatabaseProbe, row: tuple[object, ...]) -> None:
+    mock_member(connected_db.mock_cursor(), "fetchall").return_value = [row]
+    with pytest.raises(ValueError, match="single text column"):
+        connected_db.get_processed_files("2024-01")

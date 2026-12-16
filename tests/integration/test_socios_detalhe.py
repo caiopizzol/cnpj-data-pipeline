@@ -101,7 +101,7 @@ class TestRecipeSociosDetalhe:
                 FROM socios_detalhe sd
             """)
             unmatched, unmatched_with_descricao = fetch_row(cur)
-        assert unmatched > 0, "fixtures no longer exercise an unmatched pais code"
+        assert isinstance(unmatched, int) and unmatched > 0, "fixtures no longer exercise an unmatched pais code"
         assert unmatched_with_descricao == 0, "an unmatched pais resolved to a non-NULL descricao"
 
     def test_no_value_mutation_of_raw_columns(self, test_db: Database) -> None:
@@ -127,7 +127,10 @@ class TestRecipeSociosDetalhe:
             assert fetch_row(cur)[0] == 0, "a raw column was mutated"
 
             cur.execute("SELECT COUNT(*) FROM socios_detalhe WHERE qualificacao_do_representante_legal = '00'")
-            assert fetch_row(cur)[0] > 0, "fixtures no longer exercise the representante placeholder '00'"
+            count = fetch_row(cur)[0]
+            assert isinstance(count, int) and count > 0, (
+                "fixtures no longer exercise the representante placeholder '00'"
+            )
 
     def test_idempotent(self, test_db: Database) -> None:
         """Re-running the recipe drops+recreates without error, same row count."""

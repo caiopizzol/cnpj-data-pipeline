@@ -49,7 +49,7 @@ def test_retry_replays_zip_after_second_member_fails(
         keep_files=keep_files,
     )
     method = "bulk_insert" if strategy == "replace" else "bulk_upsert"
-    original = getattr(Database, method)
+    original = Database.bulk_insert if strategy == "replace" else Database.bulk_upsert
 
     def fail_second_member(db: Database, frame: pl.DataFrame, table: str, columns: list[str]) -> None:
         if frame["cnpj_basico"][0] == "00000002":

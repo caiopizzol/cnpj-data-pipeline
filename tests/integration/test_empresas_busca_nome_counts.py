@@ -1,3 +1,6 @@
+from decimal import Decimal
+
+import msgspec
 import pytest
 
 from database import Database
@@ -37,7 +40,7 @@ class TestRecipeEmpresasBuscaNomeCounts:
             base = fetch_row(cur)[0]
 
             cur.execute("SELECT kind, SUM(total) FROM empresas_busca_nome_counts GROUP BY kind")
-            per_kind = dict(cur.fetchall())
+            per_kind = dict(msgspec.convert(cur.fetchall(), type=list[tuple[str, Decimal]]))
 
         for kind in ("uf", "uf_municipio", "uf_cnae"):
             assert int(per_kind[kind]) == base, f"{kind} sums to {per_kind[kind]}, expected {base}"
@@ -70,7 +73,7 @@ class TestRecipeEmpresasBuscaNomeCounts:
                 LIMIT 5
                 """
             )
-            samples = cur.fetchall()
+            samples = msgspec.convert(cur.fetchall(), type=list[tuple[str, str, str, int]])
             assert samples, "no uf_municipio rows to verify"
 
             for uf, codigo, nome, total in samples:

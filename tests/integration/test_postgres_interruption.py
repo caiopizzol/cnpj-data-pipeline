@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 from threading import Event
 
+import msgspec
 import pytest
 
 from database import Database
@@ -92,7 +93,8 @@ def test_killed_pipeline_replays_like_uninterrupted_load(
             cur.execute(
                 "SELECT (to_jsonb(s) - 'data_criacao' - 'data_atualizacao')::text FROM socios s ORDER BY socio_id"
             )
-            result = [json.dumps(json.loads(row[0]), sort_keys=True) for row in cur.fetchall()]
+            rows = msgspec.convert(cur.fetchall(), type=list[tuple[str]])
+            result = [json.dumps(json.loads(row[0]), sort_keys=True) for row in rows]
         empty_db.connect().commit()
         return result
 

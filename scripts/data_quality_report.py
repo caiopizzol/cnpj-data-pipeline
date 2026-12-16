@@ -37,6 +37,7 @@ import argparse
 import math
 import os
 import sys
+from collections.abc import Iterable, Iterator
 from contextlib import closing
 from datetime import datetime, timezone
 from typing import TypedDict
@@ -90,7 +91,9 @@ def _count(cur: cursor) -> int:
     row = cur.fetchone()
     if row is None:
         raise RuntimeError("Count query returned no row")
-    return int(row[0])
+    if not row or not isinstance(row[0], int):
+        raise RuntimeError("Expected an integer from the count query")
+    return row[0]
 
 
 _W1 = (5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2)
@@ -119,6 +122,15 @@ def cnpj_expected_dv(first_12: str) -> str:
     return f"{dv1}{dv2}"
 
 
+def _cnpj_fields(rows: Iterable[tuple[object, ...]]) -> Iterator[tuple[str, str, str]]:
+    for row in rows:
+        match row:
+            case (str() as basico, str() as ordem, str() as stored):
+                yield basico, ordem, stored
+            case _:
+                raise ValueError("Expected text for the three CNPJ fields")
+
+
 def measure_cnpj_check_digits(conn: connection, sample_pct: float | None = None) -> CheckDigitMeasurement:
     """Walk estabelecimentos and count valid vs invalid stored check digits.
 
@@ -143,7 +155,7 @@ def measure_cnpj_check_digits(conn: connection, sample_pct: float | None = None)
     with conn.cursor(name="cnpj_dv_scan") as cur:
         cur.itersize = 100_000
         cur.execute(query)
-        for basico, ordem, stored in cur:
+        for basico, ordem, stored in _cnpj_fields(cur):
             total += 1
             try:
                 expected = cnpj_expected_dv(basico + ordem)
@@ -547,6 +559,11 @@ def sample_pct(value: str) -> float:
     return parsed
 
 
+class Arguments(argparse.Namespace):
+    full: bool
+    sample_pct: float
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n")[0])
     parser.add_argument(
@@ -560,11 +577,11 @@ def main(argv: list[str] | None = None) -> int:
         default=0.1,
         help="Check-digit sample percentage when not using --full. Default: 0.1.",
     )
-    args = parser.parse_args(argv)
+    args = parser.parse_args(argv, namespace=Arguments())
 
     db_url = os.getenv("DATABASE_URL")
     if not db_url:
-        print("DATABASE_URL not set", file=sys.stderr)
+        sys.stderr.write("DATABASE_URL not set\n")
         return 1
 
     sample = None if args.full else args.sample_pct
@@ -574,27 +591,27 @@ def main(argv: list[str] | None = None) -> int:
         else f"Check digits: Bernoulli sample {sample}%; other measurements: full table scans"
     )
 
-    print(f"Connecting to database... (scope: {scope_str})", file=sys.stderr)
+    sys.stderr.write(f"Connecting to database... (scope: {scope_str})\n")
     with closing(psycopg2.connect(db_url)) as conn:
-        print("Measuring CNPJ check digits...", file=sys.stderr)
+        sys.stderr.write("Measuring CNPJ check digits...\n")
         cnpj_results = measure_cnpj_check_digits(conn, sample_pct=sample)
 
-        print("Measuring orphan FK references...", file=sys.stderr)
+        sys.stderr.write("Measuring orphan FK references...\n")
         orphan_fk_results = measure_orphan_fks(conn)
 
-        print("Measuring enriched-domain coverage...", file=sys.stderr)
+        sys.stderr.write("Measuring enriched-domain coverage...\n")
         enriched_orphan_results = measure_enriched_orphans(conn)
 
-        print("Measuring Exterior UF count...", file=sys.stderr)
+        sys.stderr.write("Measuring Exterior UF count...\n")
         exterior_uf_results = measure_exterior_uf(conn)
 
-        print("Measuring capital_social sentinel...", file=sys.stderr)
+        sys.stderr.write("Measuring capital_social sentinel...\n")
         capital_results = measure_capital_sentinel(conn)
 
-        print("Measuring representante_legal sentinel...", file=sys.stderr)
+        sys.stderr.write("Measuring representante_legal sentinel...\n")
         representante_results = measure_representante_sentinel(conn)
 
-        print("Measuring CEP validity...", file=sys.stderr)
+        sys.stderr.write("Measuring CEP validity...\n")
         cep_results = measure_cep_validity(conn)
 
     report = format_report(
@@ -609,7 +626,7 @@ def main(argv: list[str] | None = None) -> int:
         },
         scope={"scope_str": scope_str},
     )
-    print(report)
+    sys.stdout.write(report + "\n")
     return 0
 
 

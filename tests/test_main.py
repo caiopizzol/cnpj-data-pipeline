@@ -1,7 +1,6 @@
 """Tests for main module."""
 
 import errno
-import json
 import sys
 import time
 import zipfile
@@ -10,6 +9,7 @@ from pathlib import Path
 from typing import TypeVar
 from unittest.mock import MagicMock, patch
 
+import msgspec
 import polars as pl
 import pytest
 
@@ -26,7 +26,8 @@ from main import (
     pg_worker,
     run_lock,
 )
-from parquet_writer import ParquetWriter
+from parquet_writer import Manifest, ParquetWriter
+from tests.mocks import mock_member
 
 T = TypeVar("T")
 
@@ -146,7 +147,7 @@ class TestMain:
         """--list should print months and never create a Database."""
         mock_args.return_value = MagicMock(list=True, month=None, force=False)
         mock_downloader = MagicMock()
-        mock_downloader.get_available_directories.return_value = ["2024-01", "2024-02"]
+        mock_member(mock_downloader, "get_available_directories").return_value = ["2024-01", "2024-02"]
         mock_downloader_cls.return_value = mock_downloader
 
         with patch("database.Database") as mock_db_cls:
@@ -176,7 +177,7 @@ class TestMain:
         """On Windows the lock is a non-blocking msvcrt byte lock; a held lock refuses the run."""
         msvcrt = MagicMock(LK_NBLCK=2)
         if locked:
-            msvcrt.locking.side_effect = PermissionError("locked")
+            mock_member(msvcrt, "locking").side_effect = PermissionError("locked")
         monkeypatch.setattr(sys, "platform", "win32")
         monkeypatch.setitem(sys.modules, "msvcrt", msvcrt)
 
@@ -187,13 +188,13 @@ class TestMain:
             with run_lock(cfg.temp_dir):
                 pass
 
-        args = msvcrt.locking.call_args.args
-        assert args[1:] == (msvcrt.LK_NBLCK, 1)
+        args = mock_member(msvcrt, "locking").call_args.args
+        assert args[1:] == (2, 1)
 
     def test_lock_failure_other_than_contention_is_raised(self, cfg: Config, monkeypatch: pytest.MonkeyPatch) -> None:
         """A filesystem that cannot lock must fail loudly, not report a run that does not exist."""
         fcntl = MagicMock(LOCK_EX=2, LOCK_NB=4)
-        fcntl.flock.side_effect = OSError(errno.ENOLCK, "No locks available")
+        mock_member(fcntl, "flock").side_effect = OSError(errno.ENOLCK, "No locks available")
         monkeypatch.setattr(sys, "platform", "linux")
         monkeypatch.setitem(sys.modules, "fcntl", fcntl)
 
@@ -226,7 +227,7 @@ class TestMain:
         cfg.output_format = "postgres"
         cfg.database_url = "postgresql://test"
         mock_downloader = MagicMock()
-        mock_downloader.get_available_directories.return_value = ["2024-01", "2024-02"]
+        mock_member(mock_downloader, "get_available_directories").return_value = ["2024-01", "2024-02"]
         mock_downloader_cls.return_value = mock_downloader
 
         with pytest.raises(SystemExit) as exc_info:
@@ -248,18 +249,18 @@ class TestMain:
         cfg.keep_files = False
 
         mock_downloader = MagicMock()
-        mock_downloader.get_latest_directory.return_value = "2024-01"
-        mock_downloader.get_directory_files.return_value = ["Cnaes.zip"]
-        mock_downloader.download_archives.return_value = downloads([])
+        mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
+        mock_member(mock_downloader, "get_directory_files").return_value = ["Cnaes.zip"]
+        mock_member(mock_downloader, "download_archives").return_value = downloads([])
         mock_downloader_cls.return_value = mock_downloader
 
         mock_db = MagicMock()
-        mock_db.get_processed_files.return_value = {"Cnaes.zip"}
+        mock_member(mock_db, "get_processed_files").return_value = {"Cnaes.zip"}
         mock_db_cls.return_value = mock_db
 
         main(cfg=cfg)
 
-        mock_db.clear_processed_files.assert_called_once_with("2024-01")
+        mock_member(mock_db, "clear_processed_files").assert_called_once_with("2024-01")
 
     @patch("database.Database")
     @patch("main.Downloader")
@@ -273,17 +274,17 @@ class TestMain:
         cfg.database_url = "postgresql://test"
 
         mock_downloader = MagicMock()
-        mock_downloader.get_latest_directory.return_value = "2024-01"
-        mock_downloader.get_directory_files.return_value = ["Cnaes.zip"]
+        mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
+        mock_member(mock_downloader, "get_directory_files").return_value = ["Cnaes.zip"]
         mock_downloader_cls.return_value = mock_downloader
 
         mock_db = MagicMock()
-        mock_db.get_processed_files.return_value = {"Cnaes.zip"}
+        mock_member(mock_db, "get_processed_files").return_value = {"Cnaes.zip"}
         mock_db_cls.return_value = mock_db
 
         main(cfg=cfg)
 
-        mock_downloader.download_archives.assert_not_called()
+        mock_member(mock_downloader, "download_archives").assert_not_called()
 
     @patch("main.process_file")
     @patch("database.Database")
@@ -311,14 +312,14 @@ class TestMain:
         csv_file.write_text("data")
 
         mock_downloader = MagicMock()
-        mock_downloader.get_latest_directory.return_value = "2024-01"
-        mock_downloader.get_directory_files.return_value = ["Cnaes.zip"]
-        mock_downloader.download_archives.return_value = downloads([([csv_file], "Cnaes.zip")])
+        mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
+        mock_member(mock_downloader, "get_directory_files").return_value = ["Cnaes.zip"]
+        mock_member(mock_downloader, "download_archives").return_value = downloads([([csv_file], "Cnaes.zip")])
         mock_downloader_cls.return_value = mock_downloader
 
         mock_db = MagicMock()
-        mock_db.get_processed_files.return_value = set()
-        mock_db.mark_processed.side_effect = Exception("DB write failed")
+        mock_member(mock_db, "get_processed_files").return_value = set()
+        mock_member(mock_db, "mark_processed").side_effect = Exception("DB write failed")
         mock_db_cls.return_value = mock_db
 
         mock_process_file.return_value = iter(
@@ -344,7 +345,7 @@ class TestMain:
         cfg.database_url = "postgresql://test"
 
         mock_downloader = MagicMock()
-        mock_downloader.get_latest_directory.side_effect = Exception("network error")
+        mock_member(mock_downloader, "get_latest_directory").side_effect = Exception("network error")
         mock_downloader_cls.return_value = mock_downloader
 
         mock_db = MagicMock()
@@ -353,8 +354,8 @@ class TestMain:
         with pytest.raises(SystemExit):
             main(cfg=cfg)
 
-        mock_db.disconnect.assert_called_once()
-        mock_downloader.cleanup.assert_called_once()
+        mock_member(mock_db, "disconnect").assert_called_once()
+        mock_member(mock_downloader, "cleanup").assert_called_once()
 
 
 class TestParquetOutput:
@@ -384,9 +385,9 @@ class TestParquetOutput:
         csv_file.write_text("data")
 
         mock_downloader = MagicMock()
-        mock_downloader.get_latest_directory.return_value = "2024-01"
-        mock_downloader.get_directory_files.return_value = ["Cnaes.zip"]
-        mock_downloader.download_files.return_value = downloads([(csv_file, "Cnaes.zip")])
+        mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
+        mock_member(mock_downloader, "get_directory_files").return_value = ["Cnaes.zip"]
+        mock_member(mock_downloader, "download_files").return_value = downloads([(csv_file, "Cnaes.zip")])
         mock_downloader_cls.return_value = mock_downloader
 
         mock_process_file.return_value = iter(
@@ -422,9 +423,11 @@ class TestParquetOutput:
         cfg.process_workers = 1
 
         mock_downloader = MagicMock()
-        mock_downloader.get_latest_directory.return_value = "2024-01"
-        mock_downloader.get_directory_files.return_value = ["Cnaes.zip"]
-        mock_downloader.download_files.return_value = downloads([(tmp_path / "CNAECSV.D51213", "Cnaes.zip")])
+        mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
+        mock_member(mock_downloader, "get_directory_files").return_value = ["Cnaes.zip"]
+        mock_member(mock_downloader, "download_files").return_value = downloads(
+            [(tmp_path / "CNAECSV.D51213", "Cnaes.zip")]
+        )
         mock_downloader_cls.return_value = mock_downloader
 
         mock_process_file.return_value = iter([(pl.DataFrame({"codigo": ["001"]}), "cnaes", ["codigo"])])
@@ -452,9 +455,9 @@ class TestParquetOutput:
         cfg.process_workers = 1
 
         mock_downloader = MagicMock()
-        mock_downloader.get_latest_directory.return_value = "2024-01"
-        mock_downloader.get_directory_files.return_value = ["Estabele.zip"]
-        mock_downloader.download_files.return_value = (
+        mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
+        mock_member(mock_downloader, "get_directory_files").return_value = ["Estabele.zip"]
+        mock_member(mock_downloader, "download_files").return_value = (
             item for item in [(tmp_path / "ESTABELE.D51213", "Estabele.zip")]
         )
         mock_downloader_cls.return_value = mock_downloader
@@ -485,13 +488,13 @@ class TestParquetOutput:
         cfg.parquet_output_dir = str(tmp_path / "parquet")
 
         mock_downloader = MagicMock()
-        mock_downloader.get_latest_directory.side_effect = Exception("network error")
+        mock_member(mock_downloader, "get_latest_directory").side_effect = Exception("network error")
         mock_downloader_cls.return_value = mock_downloader
 
         with pytest.raises(SystemExit):
             main(cfg=cfg)
 
-        mock_downloader.cleanup.assert_called_once()
+        mock_member(mock_downloader, "cleanup").assert_called_once()
 
     @patch("main.subprocess")
     @patch("main.process_file")
@@ -519,9 +522,9 @@ class TestParquetOutput:
         csv_file.write_text("data")
 
         mock_downloader = MagicMock()
-        mock_downloader.get_latest_directory.return_value = "2024-01"
-        mock_downloader.get_directory_files.return_value = ["Cnaes.zip"]
-        mock_downloader.download_files.return_value = downloads([(csv_file, "Cnaes.zip")])
+        mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
+        mock_member(mock_downloader, "get_directory_files").return_value = ["Cnaes.zip"]
+        mock_member(mock_downloader, "download_files").return_value = downloads([(csv_file, "Cnaes.zip")])
         mock_downloader_cls.return_value = mock_downloader
 
         mock_process_file.return_value = iter(
@@ -530,8 +533,9 @@ class TestParquetOutput:
 
         main(cfg=cfg)
 
-        mock_subprocess.run.assert_called_once()
-        call_args = mock_subprocess.run.call_args[0][0]
+        mock_member(mock_subprocess, "run").assert_called_once()
+        args: tuple[object, ...] = mock_member(mock_subprocess, "run").call_args.args
+        call_args = msgspec.convert(args[0], type=list[str])
         assert call_args[0] == "echo"
         assert "cnaes.parquet" in call_args[-1]
 
@@ -549,7 +553,7 @@ class TestPgWorker:
         csv_file.write_text("data")
 
         mock_downloader = MagicMock()
-        mock_downloader.download_file.return_value = [csv_file]
+        mock_member(mock_downloader, "download_file").return_value = [csv_file]
 
         mock_db = MagicMock()
         mock_db_cls.return_value = mock_db
@@ -564,9 +568,9 @@ class TestPgWorker:
 
         pg_worker("Cnaes.zip", "2024-01", mock_downloader, cfg)
 
-        mock_db.bulk_upsert.assert_called_once()
-        mock_db.mark_processed.assert_called_once_with("2024-01", "Cnaes.zip")
-        mock_db.disconnect.assert_called_once()
+        mock_member(mock_db, "bulk_upsert").assert_called_once()
+        mock_member(mock_db, "mark_processed").assert_called_once_with("2024-01", "Cnaes.zip")
+        mock_member(mock_db, "disconnect").assert_called_once()
         assert not csv_file.exists()
 
     @patch("database.Database")
@@ -579,7 +583,7 @@ class TestPgWorker:
         csv_file.write_text("data")
 
         mock_downloader = MagicMock()
-        mock_downloader.download_file.return_value = [csv_file]
+        mock_member(mock_downloader, "download_file").return_value = [csv_file]
 
         mock_db = MagicMock()
         mock_db_cls.return_value = mock_db
@@ -594,8 +598,8 @@ class TestPgWorker:
 
         pg_worker("Cnaes.zip", "2024-01", mock_downloader, cfg)
 
-        mock_db.bulk_insert.assert_called_once()
-        mock_db.bulk_upsert.assert_not_called()
+        mock_member(mock_db, "bulk_insert").assert_called_once()
+        mock_member(mock_db, "bulk_upsert").assert_not_called()
 
     @patch("database.Database")
     @patch("main.process_file")
@@ -607,7 +611,7 @@ class TestPgWorker:
         csv_file.write_text("data")
 
         mock_downloader = MagicMock()
-        mock_downloader.download_file.return_value = [csv_file]
+        mock_member(mock_downloader, "download_file").return_value = [csv_file]
 
         mock_db = MagicMock()
         mock_db_cls.return_value = mock_db
@@ -630,7 +634,7 @@ class TestPgWorker:
     def test_disconnects_on_error(self, mock_db_cls: MagicMock) -> None:
         """pg_worker should always call db.disconnect(), even on error."""
         mock_downloader = MagicMock()
-        mock_downloader.download_file.side_effect = Exception("download failed")
+        mock_member(mock_downloader, "download_file").side_effect = Exception("download failed")
 
         mock_db = MagicMock()
         mock_db_cls.return_value = mock_db
@@ -641,7 +645,7 @@ class TestPgWorker:
         with pytest.raises(Exception, match="download failed"):
             pg_worker("Cnaes.zip", "2024-01", mock_downloader, cfg)
 
-        mock_db.disconnect.assert_called_once()
+        mock_member(mock_db, "disconnect").assert_called_once()
 
 
 class TestParquetWorker:
@@ -654,7 +658,7 @@ class TestParquetWorker:
         csv_file.write_text("data")
 
         mock_downloader = MagicMock()
-        mock_downloader.download_file.return_value = [csv_file]
+        mock_member(mock_downloader, "download_file").return_value = [csv_file]
         mock_parquet = MagicMock()
 
         cfg = Config(database_url="postgresql://test")
@@ -665,7 +669,7 @@ class TestParquetWorker:
 
         parquet_worker("Cnaes.zip", "2024-01", mock_downloader, mock_parquet, cfg)
 
-        mock_parquet.write_batch.assert_called_once()
+        mock_member(mock_parquet, "write_batch").assert_called_once()
         assert not csv_file.exists()
 
     @patch("main.process_file")
@@ -675,7 +679,7 @@ class TestParquetWorker:
         csv_file.write_text("data")
 
         mock_downloader = MagicMock()
-        mock_downloader.download_file.return_value = [csv_file]
+        mock_member(mock_downloader, "download_file").return_value = [csv_file]
         mock_parquet = MagicMock()
 
         cfg = Config(database_url="postgresql://test")
@@ -716,9 +720,9 @@ class TestParallelProcessing:
         csv_file.write_text("data")
 
         mock_downloader = MagicMock()
-        mock_downloader.get_latest_directory.return_value = "2024-01"
-        mock_downloader.get_directory_files.return_value = ["Cnaes.zip"]
-        mock_downloader.download_file.return_value = [csv_file]
+        mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
+        mock_member(mock_downloader, "get_directory_files").return_value = ["Cnaes.zip"]
+        mock_member(mock_downloader, "download_file").return_value = [csv_file]
         mock_downloader_cls.return_value = mock_downloader
 
         mock_process_file.return_value = iter(
@@ -728,7 +732,7 @@ class TestParallelProcessing:
         main(cfg=cfg)
 
         assert (tmp_path / "parquet" / "cnaes.parquet").exists()
-        mock_downloader.download_file.assert_called()
+        mock_member(mock_downloader, "download_file").assert_called()
 
     @patch("main.pg_worker")
     @patch("database.Database")
@@ -752,12 +756,12 @@ class TestParallelProcessing:
         cfg.loading_strategy = "upsert"
 
         mock_downloader = MagicMock()
-        mock_downloader.get_latest_directory.return_value = "2024-01"
-        mock_downloader.get_directory_files.return_value = ["Cnaes.zip", "Motivos.zip"]
+        mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
+        mock_member(mock_downloader, "get_directory_files").return_value = ["Cnaes.zip", "Motivos.zip"]
         mock_downloader_cls.return_value = mock_downloader
 
         mock_db = MagicMock()
-        mock_db.get_processed_files.return_value = set()
+        mock_member(mock_db, "get_processed_files").return_value = set()
         mock_db_cls.return_value = mock_db
 
         mock_pg_worker.return_value = None
@@ -788,12 +792,12 @@ class TestParallelProcessing:
         cfg.loading_strategy = "upsert"
 
         mock_downloader = MagicMock()
-        mock_downloader.get_latest_directory.return_value = "2024-01"
-        mock_downloader.get_directory_files.return_value = ["Cnaes.zip", "Motivos.zip"]
+        mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
+        mock_member(mock_downloader, "get_directory_files").return_value = ["Cnaes.zip", "Motivos.zip"]
         mock_downloader_cls.return_value = mock_downloader
 
         mock_db = MagicMock()
-        mock_db.get_processed_files.return_value = set()
+        mock_member(mock_db, "get_processed_files").return_value = set()
         mock_db_cls.return_value = mock_db
 
         mock_pg_worker.side_effect = [Exception("worker crashed"), None]
@@ -827,21 +831,22 @@ class TestPreTruncation:
         cfg.loading_strategy = "replace"
 
         mock_downloader = MagicMock()
-        mock_downloader.get_latest_directory.return_value = "2024-01"
-        mock_downloader.get_directory_files.return_value = ["Empresas0.zip", "Empresas1.zip"]
+        mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
+        mock_member(mock_downloader, "get_directory_files").return_value = ["Empresas0.zip", "Empresas1.zip"]
         mock_downloader_cls.return_value = mock_downloader
 
         mock_db = MagicMock()
-        mock_db.get_processed_files.return_value = set()
+        mock_member(mock_db, "get_processed_files").return_value = set()
         mock_db_cls.return_value = mock_db
         mock_pg_worker.return_value = None
 
         main(cfg=cfg)
 
-        mock_db.truncate_tables.assert_called_once_with({"empresas"})
+        mock_member(mock_db, "truncate_tables").assert_called_once_with({"empresas"})
 
         for call in mock_pg_worker.call_args_list:
-            pre_truncated_arg = call[0][4]
+            args: tuple[object, ...] = call.args
+            pre_truncated_arg = msgspec.convert(args[4], type=set[str])
             assert "empresas" in pre_truncated_arg
 
     @patch("main.pg_worker")
@@ -866,18 +871,18 @@ class TestPreTruncation:
         cfg.loading_strategy = "upsert"
 
         mock_downloader = MagicMock()
-        mock_downloader.get_latest_directory.return_value = "2024-01"
-        mock_downloader.get_directory_files.return_value = ["Cnaes.zip"]
+        mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
+        mock_member(mock_downloader, "get_directory_files").return_value = ["Cnaes.zip"]
         mock_downloader_cls.return_value = mock_downloader
 
         mock_db = MagicMock()
-        mock_db.get_processed_files.return_value = set()
+        mock_member(mock_db, "get_processed_files").return_value = set()
         mock_db_cls.return_value = mock_db
         mock_pg_worker.return_value = None
 
         main(cfg=cfg)
 
-        mock_db.truncate_tables.assert_not_called()
+        mock_member(mock_db, "truncate_tables").assert_not_called()
 
 
 def create_existing_export(output: Path) -> None:
@@ -914,13 +919,13 @@ class TestParquetResume:
         cfg.process_workers = 1
 
         mock_downloader = MagicMock()
-        mock_downloader.get_latest_directory.return_value = "2024-01"
-        mock_downloader.get_directory_files.return_value = ["Cnaes.zip"]
+        mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
+        mock_member(mock_downloader, "get_directory_files").return_value = ["Cnaes.zip"]
         mock_downloader_cls.return_value = mock_downloader
 
         main(cfg=cfg)
 
-        mock_downloader.download_files.assert_not_called()
+        mock_member(mock_downloader, "download_files").assert_not_called()
         mock_process_file.assert_not_called()
 
     @patch("main.process_file")
@@ -951,9 +956,9 @@ class TestParquetResume:
         csv_file.write_text("data")
 
         mock_downloader = MagicMock()
-        mock_downloader.get_latest_directory.return_value = "2024-01"
-        mock_downloader.get_directory_files.return_value = ["Cnaes.zip", "Motivos.zip"]
-        mock_downloader.download_files.return_value = downloads([(csv_file, "Motivos.zip")])
+        mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
+        mock_member(mock_downloader, "get_directory_files").return_value = ["Cnaes.zip", "Motivos.zip"]
+        mock_member(mock_downloader, "download_files").return_value = downloads([(csv_file, "Motivos.zip")])
         mock_downloader_cls.return_value = mock_downloader
 
         mock_process_file.return_value = iter(
@@ -986,8 +991,8 @@ class TestParquetResume:
         cfg.process_workers = 2
 
         mock_downloader = MagicMock()
-        mock_downloader.get_latest_directory.return_value = "2024-01"
-        mock_downloader.get_directory_files.return_value = ["Cnaes.zip", "Motivos.zip"]
+        mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
+        mock_member(mock_downloader, "get_directory_files").return_value = ["Cnaes.zip", "Motivos.zip"]
         mock_downloader_cls.return_value = mock_downloader
 
         mock_parquet_worker.side_effect = [Exception("worker crashed"), None]
@@ -1010,28 +1015,28 @@ def test_parquet_write_failure_stops_export(workers: int, cfg: Config, tmp_path:
         patch("parquet_writer.ParquetWriter") as writer_cls,
         patch("main.subprocess.run") as publish,
     ):
-        downloader = downloader_cls.return_value
-        downloader.get_latest_directory.return_value = "2024-01"
-        downloader.get_directory_files.return_value = ["Cnaes.zip", "Empresas0.zip"]
-        downloader.download_file.return_value = [source]
-        downloader.download_files.return_value = downloads([(source, "Cnaes.zip")])
-        writer = writer_cls.return_value
-        writer.write_batch.side_effect = OSError("disk full")
+        downloader = mock_member(downloader_cls, "return_value")
+        mock_member(downloader, "get_latest_directory").return_value = "2024-01"
+        mock_member(downloader, "get_directory_files").return_value = ["Cnaes.zip", "Empresas0.zip"]
+        mock_member(downloader, "download_file").return_value = [source]
+        mock_member(downloader, "download_files").return_value = downloads([(source, "Cnaes.zip")])
+        writer = mock_member(writer_cls, "return_value")
+        mock_member(writer, "write_batch").side_effect = OSError("disk full")
 
         with pytest.raises(SystemExit) as error:
             main(cfg=cfg)
 
         assert error.value.code == 1
-        writer.write_batch.assert_called_once()
-        writer.flush_table.assert_not_called()
-        writer.write_manifest.assert_not_called()
+        mock_member(writer, "write_batch").assert_called_once()
+        mock_member(writer, "flush_table").assert_not_called()
+        mock_member(writer, "write_manifest").assert_not_called()
         publish.assert_not_called()
-        downloader.cleanup.assert_called_once()
+        mock_member(downloader, "cleanup").assert_called_once()
         assert source.exists()
         if workers == 1:
-            downloader.download_files.assert_called_once_with("2024-01", ["Cnaes.zip"])
+            mock_member(downloader, "download_files").assert_called_once_with("2024-01", ["Cnaes.zip"])
         else:
-            downloader.download_file.assert_called_once_with("2024-01", "Cnaes.zip")
+            mock_member(downloader, "download_file").assert_called_once_with("2024-01", "Cnaes.zip")
 
 
 @pytest.mark.parametrize("workers", [1, 2])
@@ -1048,18 +1053,18 @@ def test_empty_parquet_input_does_not_publish_a_file(workers: int, cfg: Config, 
         patch("main.Downloader") as downloader_cls,
         patch("main.subprocess.run") as publish,
     ):
-        downloader = downloader_cls.return_value
-        downloader.get_latest_directory.return_value = "2024-01"
-        downloader.get_directory_files.return_value = ["Cnaes.zip"]
-        downloader.download_file.return_value = [source]
-        downloader.download_files.return_value = downloads([(source, "Cnaes.zip")])
+        downloader = mock_member(downloader_cls, "return_value")
+        mock_member(downloader, "get_latest_directory").return_value = "2024-01"
+        mock_member(downloader, "get_directory_files").return_value = ["Cnaes.zip"]
+        mock_member(downloader, "download_file").return_value = [source]
+        mock_member(downloader, "download_files").return_value = downloads([(source, "Cnaes.zip")])
 
         with pytest.raises(SystemExit) as error:
             main(cfg=cfg)
         assert error.value.code == 1
 
         publish.assert_not_called()
-        downloader.cleanup.assert_called_once()
+        mock_member(downloader, "cleanup").assert_called_once()
         assert not (Path(cfg.parquet_output_dir) / "cnaes.parquet").exists()
         assert not (Path(cfg.parquet_output_dir) / "manifest.json").exists()
         assert source.exists()
@@ -1071,21 +1076,21 @@ def test_postgres_marks_success_before_optional_cleanup(keep_files: bool, cfg: C
     source = tmp_path / "CNAECSV.csv"
     source.write_text("0111301;Cultivo de arroz\n", encoding="ISO-8859-1")
     downloader = MagicMock()
-    downloader.download_file.return_value = [source]
+    mock_member(downloader, "download_file").return_value = [source]
 
     with patch("database.Database") as db_cls:
-        db = db_cls.return_value
+        db = mock_member(db_cls, "return_value")
 
         def mark_processed(directory: str, filename: str) -> None:
             assert source.exists()
             assert (directory, filename) == ("2024-01", "Cnaes.zip")
-            db.bulk_upsert.assert_called_once()
+            mock_member(db, "bulk_upsert").assert_called_once()
 
-        db.mark_processed.side_effect = mark_processed
+        mock_member(db, "mark_processed").side_effect = mark_processed
         pg_worker("Cnaes.zip", "2024-01", downloader, cfg)
 
-        db.mark_processed.assert_called_once()
-        db.disconnect.assert_called_once()
+        mock_member(db, "mark_processed").assert_called_once()
+        mock_member(db, "disconnect").assert_called_once()
         assert source.exists() is keep_files
 
 
@@ -1108,11 +1113,11 @@ def test_parquet_retry_after_later_shard_failure(workers: int, cfg: Config, tmp_
         patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False)),
         patch("main.Downloader") as cls,
     ):
-        dl = cls.return_value
-        dl.get_latest_directory.return_value = "2024-01"
-        dl.get_directory_files.return_value = ["Cnaes.zip"]
-        dl.download_file.side_effect = extracted
-        dl.download_files.side_effect = sequential
+        dl = mock_member(cls, "return_value")
+        mock_member(dl, "get_latest_directory").return_value = "2024-01"
+        mock_member(dl, "get_directory_files").return_value = ["Cnaes.zip"]
+        mock_member(dl, "download_file").side_effect = extracted
+        mock_member(dl, "download_files").side_effect = sequential
         with pytest.raises(SystemExit):
             main(cfg)
         output = Path(cfg.parquet_output_dir)
@@ -1121,14 +1126,14 @@ def test_parquet_retry_after_later_shard_failure(workers: int, cfg: Config, tmp_
         assert (output / "cnaes.parquet.partial").exists()
 
         source.write_text("0111301;Arroz\n0111302;Milho\n")
-        dl.download_file.side_effect = None
-        dl.download_file.return_value = [source]
-        dl.download_files.side_effect = None
-        dl.download_files.return_value = downloads([(source, "Cnaes.zip")])
+        mock_member(dl, "download_file").side_effect = None
+        mock_member(dl, "download_file").return_value = [source]
+        mock_member(dl, "download_files").side_effect = None
+        mock_member(dl, "download_files").return_value = downloads([(source, "Cnaes.zip")])
         main(cfg)
         assert pl.read_parquet(output / "cnaes.parquet").height == 2
         assert not (output / "cnaes.parquet.partial").exists()
-        manifest = json.loads((output / "manifest.json").read_text())
+        manifest = msgspec.json.decode((output / "manifest.json").read_bytes(), type=Manifest)
         assert manifest["tables"]["cnaes"]["rows"] == 2
 
 
@@ -1143,21 +1148,21 @@ def test_resumed_manifest_includes_existing_and_new_tables(cfg: Config, tmp_path
         patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False)),
         patch("main.Downloader") as cls,
     ):
-        dl = cls.return_value
-        dl.get_latest_directory.return_value = "2024-01"
-        dl.get_directory_files.return_value = ["Cnaes.zip", "Motivos.zip"]
-        dl.download_files.return_value = downloads([(source, "Motivos.zip")])
+        dl = mock_member(cls, "return_value")
+        mock_member(dl, "get_latest_directory").return_value = "2024-01"
+        mock_member(dl, "get_directory_files").return_value = ["Cnaes.zip", "Motivos.zip"]
+        mock_member(dl, "download_files").return_value = downloads([(source, "Motivos.zip")])
         main(cfg)
-        first = json.loads((output / "manifest.json").read_text())
+        first = msgspec.json.decode((output / "manifest.json").read_bytes(), type=Manifest)
         assert set(first["tables"]) == {"cnaes", "motivos"}
         assert first["totals"]["rows"] == 2
         assert first["totals"]["sizeBytes"] == sum(p.stat().st_size for p in output.glob("*.parquet"))
-        dl.download_files.reset_mock()
+        mock_member(dl, "download_files").reset_mock()
         main(cfg)
-        second = json.loads((output / "manifest.json").read_text())
+        second = msgspec.json.decode((output / "manifest.json").read_bytes(), type=Manifest)
         assert second["tables"] == first["tables"]
         assert second["totals"] == first["totals"]
-        dl.download_files.assert_not_called()
+        mock_member(dl, "download_files").assert_not_called()
 
 
 def test_parquet_resume_rejects_unreadable_file(cfg: Config) -> None:
@@ -1170,15 +1175,15 @@ def test_parquet_resume_rejects_unreadable_file(cfg: Config) -> None:
         patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False)),
         patch("main.Downloader") as cls,
     ):
-        dl = cls.return_value
-        dl.get_latest_directory.return_value = "2024-01"
-        dl.get_directory_files.return_value = ["Cnaes.zip"]
+        dl = mock_member(cls, "return_value")
+        mock_member(dl, "get_latest_directory").return_value = "2024-01"
+        mock_member(dl, "get_directory_files").return_value = ["Cnaes.zip"]
         with pytest.raises(SystemExit) as error:
             main(cfg)
         assert error.value.code == 1
         assert (output / "manifest.json").read_text() == "previous manifest"
-        dl.download_files.assert_not_called()
-        dl.cleanup.assert_called_once()
+        mock_member(dl, "download_files").assert_not_called()
+        mock_member(dl, "cleanup").assert_called_once()
 
 
 @pytest.mark.parametrize("workers", [1, 2])
@@ -1191,20 +1196,20 @@ def test_empty_postgres_source_is_not_marked(workers: int, cfg: Config, tmp_path
         patch("main.Downloader") as dl_cls,
         patch("database.Database") as db_cls,
     ):
-        dl = dl_cls.return_value
-        dl.get_latest_directory.return_value = "2024-01"
-        dl.get_directory_files.return_value = ["Cnaes.zip"]
-        dl.download_file.return_value = [source]
-        dl.download_archives.return_value = downloads([([source], "Cnaes.zip")])
-        db = db_cls.return_value
-        db.get_processed_files.return_value = []
+        dl = mock_member(dl_cls, "return_value")
+        mock_member(dl, "get_latest_directory").return_value = "2024-01"
+        mock_member(dl, "get_directory_files").return_value = ["Cnaes.zip"]
+        mock_member(dl, "download_file").return_value = [source]
+        mock_member(dl, "download_archives").return_value = downloads([([source], "Cnaes.zip")])
+        db = mock_member(db_cls, "return_value")
+        mock_member(db, "get_processed_files").return_value = []
         with pytest.raises(SystemExit) as error:
             main(cfg)
         assert error.value.code == 1
-        db.mark_processed.assert_not_called()
-        db.bulk_upsert.assert_not_called()
+        mock_member(db, "mark_processed").assert_not_called()
+        mock_member(db, "bulk_upsert").assert_not_called()
         assert source.exists()
-        dl.cleanup.assert_called_once()
+        mock_member(dl, "cleanup").assert_called_once()
 
 
 @pytest.mark.parametrize("mismatch", ["month", "typed", "schema", "legacy"])
@@ -1233,14 +1238,14 @@ def test_parquet_resume_rejects_incompatible_output_before_processing(
         patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False)),
         patch("main.Downloader") as cls,
     ):
-        dl = cls.return_value
-        dl.get_latest_directory.return_value = "2024-01"
-        dl.get_directory_files.return_value = ["Cnaes.zip", "Empresas0.zip"]
+        dl = mock_member(cls, "return_value")
+        mock_member(dl, "get_latest_directory").return_value = "2024-01"
+        mock_member(dl, "get_directory_files").return_value = ["Cnaes.zip", "Empresas0.zip"]
         with pytest.raises(SystemExit) as error:
             main(cfg)
         assert error.value.code == 1
-        dl.download_file.assert_not_called()
-        dl.download_files.assert_not_called()
+        mock_member(dl, "download_file").assert_not_called()
+        mock_member(dl, "download_files").assert_not_called()
     assert "Cannot resume empresas.parquet" in caplog.text
     assert "fresh output directory" in caplog.text
     assert existing.read_bytes() == previous_file
@@ -1258,9 +1263,9 @@ def test_reports_unsupported_source_archives(cfg: Config, caplog: pytest.LogCapt
         patch("main.run_postgres"),
         patch("main.run_parquet"),
     ):
-        downloader = downloader_cls.return_value
-        downloader.get_latest_directory.return_value = "2024-01"
-        downloader.get_directory_files.return_value = ["Cnaes.zip", "Regimes.zip"]
+        downloader = mock_member(downloader_cls, "return_value")
+        mock_member(downloader, "get_latest_directory").return_value = "2024-01"
+        mock_member(downloader, "get_directory_files").return_value = ["Cnaes.zip", "Regimes.zip"]
         main(cfg)
     assert "Skipping unsupported source files: Regimes.zip" in caplog.text
 

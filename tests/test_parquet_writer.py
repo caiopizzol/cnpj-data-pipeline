@@ -4,11 +4,13 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import msgspec
 import polars as pl
 import pyarrow.parquet as pq
 import pytest
 
-from parquet_writer import ParquetWriter
+from parquet_writer import Manifest, ParquetWriter
+from tests.mocks import mock_member
 
 
 @pytest.fixture
@@ -151,7 +153,7 @@ class TestWriteManifest:
         manifest_path = output_dir / "manifest.json"
         assert manifest_path.exists()
 
-        saved = json.loads(manifest_path.read_text())
+        saved = msgspec.json.decode(manifest_path.read_bytes(), type=Manifest)
         assert saved["totals"]["rows"] == 7
         assert saved["totals"]["files"] > 0
         assert saved["totals"]["sizeBytes"] > 0
@@ -247,15 +249,15 @@ class TestZstdCompression:
 
 def test_abort_releases_other_writers_after_close_failure(writer: ParquetWriter) -> None:
     failed = MagicMock()
-    failed.close.side_effect = OSError("disk full")
+    mock_member(failed, "close").side_effect = OSError("disk full")
     other = MagicMock()
     with patch("parquet_writer.pq.ParquetWriter", side_effect=[failed, other]):
         writer.write_batch(pl.DataFrame({"codigo": ["01"]}), "cnaes")
         writer.write_batch(pl.DataFrame({"codigo": ["02"]}), "motivos")
         writer.abort()
         writer.abort()
-    failed.close.assert_called_once()
-    other.close.assert_called_once()
+    mock_member(failed, "close").assert_called_once()
+    mock_member(other, "close").assert_called_once()
 
 
 @pytest.mark.parametrize("typed", [False, True])

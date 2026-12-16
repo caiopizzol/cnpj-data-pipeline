@@ -69,7 +69,14 @@ def _should_refresh_ecf_table(parquet: "ParquetWriter", table: str, force: bool)
     )
 
 
-def parse_args() -> argparse.Namespace:
+class Arguments(argparse.Namespace):
+    list: bool
+    month: str | None
+    force: bool
+    ecf: bool
+
+
+def parse_args() -> Arguments:
     """Parse command line arguments."""
     parser = argparse.ArgumentParser(description="CNPJ Data Pipeline - Download and process Brazilian company data")
     parser.add_argument(
@@ -90,7 +97,7 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Process ECF tax regime files instead of monthly cadastral files",
     )
-    return parser.parse_args()
+    return parser.parse_args(namespace=Arguments())
 
 
 def pg_worker(
@@ -431,14 +438,14 @@ def main(cfg: Config | None = None) -> None:
                 for name in Downloader(config, share_token=config.ecf_share_token).get_directory_files("")
                 if get_zip_file_type(name) == ECF_FILE_TYPE
             )
-            print("Available ECF files:")
+            sys.stdout.write("Available ECF files:\n")
             for filename in available_ecf:
-                print(f"  {filename}")
+                sys.stdout.write(f"  {filename}\n")
         else:
             available = Downloader(config).get_available_directories()
-            print("Available months:")
+            sys.stdout.write("Available months:\n")
             for month in available:
-                print(f"  {month}")
+                sys.stdout.write(f"  {month}\n")
         return
 
     with run_lock(config.temp_dir):
@@ -544,8 +551,14 @@ def main(cfg: Config | None = None) -> None:
                     is_ecf=is_ecf,
                     force=is_force,
                 )
-            else:
-                assert db is not None
+                parquet.close()
+                manifest_filename = ECF_MANIFEST_FILENAME if is_ecf else "manifest.json"
+                manifest = parquet.write_manifest(source_month=tracking_directory, filename=manifest_filename)
+                total_rows = manifest["totals"]["rows"]
+                total_size = manifest["totals"]["sizeBytes"] / 1024 / 1024 / 1024
+                logger.info(f"Parquet export complete: {total_rows:,} rows, {total_size:.2f} GB")
+
+            elif db is not None:
                 run_postgres(
                     pending_files,
                     remote_directory,
@@ -554,15 +567,8 @@ def main(cfg: Config | None = None) -> None:
                     config,
                     tracking_directory=tracking_directory,
                 )
-
-            if is_parquet:
-                assert parquet is not None
-                parquet.close()
-                manifest_filename = ECF_MANIFEST_FILENAME if is_ecf else "manifest.json"
-                manifest = parquet.write_manifest(source_month=tracking_directory, filename=manifest_filename)
-                total_rows = manifest["totals"]["rows"]
-                total_size = manifest["totals"]["sizeBytes"] / 1024 / 1024 / 1024
-                logger.info(f"Parquet export complete: {total_rows:,} rows, {total_size:.2f} GB")
+            else:
+                raise RuntimeError("No output selected")
 
             logger.info("Done!")
 

@@ -1,12 +1,13 @@
 """Tests for scripts/data_quality_report.py."""
 
 import argparse
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
 from scripts import data_quality_report as report_module
 from scripts.data_quality_report import cnpj_expected_dv, format_report, sample_pct
+from tests.mocks import mock_member
 
 
 def _base_measurements(enriched_orphans: report_module.EnrichedMeasurement) -> report_module.Measurements:
@@ -151,13 +152,33 @@ def test_cli_report_scope_matches_measurement_sampling(
     measure_digits.assert_called_once_with(conn, sample_pct=expected_sample)
     for measurement in full_table_measurements.values():
         measurement.assert_called_once_with(conn)
-    conn.close.assert_called_once_with()
+    mock_member(conn, "close").assert_called_once_with()
 
 
 def test_count_query_without_row_fails() -> None:
-    from unittest.mock import MagicMock
 
     conn = MagicMock()
-    conn.cursor.return_value.__enter__.return_value.fetchone.return_value = None
+    cursor = MagicMock()
+    mock_member(cursor, "fetchone").return_value = None
+    context = MagicMock()
+    context.__enter__ = MagicMock(return_value=cursor)
+    mock_member(conn, "cursor").return_value = context
     with pytest.raises(RuntimeError, match="Count query returned no row"):
         report_module.measure_exterior_uf(conn)
+
+
+def test_check_digits_distinguishes_invalid_text_and_wrong_column_types() -> None:
+    conn = MagicMock()
+    cursor = MagicMock()
+    context = MagicMock()
+    context.__enter__ = MagicMock(return_value=cursor)
+    mock_member(conn, "cursor").return_value = context
+    cursor.__iter__ = MagicMock(return_value=iter([("00000000", "0001", "91"), ("bad", "0001", "91")]))
+    result = report_module.measure_cnpj_check_digits(conn)
+    assert result["total"] == 2
+    assert result["valid"] == result["invalid"] == 1
+    assert result["examples"][0]["expected"] == "<malformed-input>"
+
+    cursor.__iter__ = MagicMock(return_value=iter([("00000000", "0001", None)]))
+    with pytest.raises(ValueError, match="Expected text"):
+        report_module.measure_cnpj_check_digits(conn)

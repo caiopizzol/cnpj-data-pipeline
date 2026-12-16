@@ -39,7 +39,7 @@ COMPRESSION = "zstd"
 SCHEMA_VERSION = "2"
 
 
-def _read_pipeline_version() -> str:
+def read_pipeline_version() -> str:
     """Read the pipeline version from pyproject.toml. Returns 'unknown' if
     the file can't be located (e.g. when running from a packaged binary
     where pyproject.toml isn't shipped)."""
@@ -47,9 +47,13 @@ def _read_pipeline_version() -> str:
     try:
         with open(pyproject, "rb") as f:
             data = tomllib.load(f)
-        return str(data["project"]["version"])
-    except (FileNotFoundError, KeyError):
+    except FileNotFoundError:
         return "unknown"
+    match data:
+        case {"project": {"version": str() as version}}:
+            return version
+        case _:
+            return "unknown"
 
 
 class ManifestTable(TypedDict):
@@ -225,7 +229,7 @@ class ParquetWriter:
         """
         manifest: Manifest = {
             "exportedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "pipelineVersion": _read_pipeline_version(),
+            "pipelineVersion": read_pipeline_version(),
             "schemaVersion": SCHEMA_VERSION,
             "sourceMonth": source_month,
             "tables": {},
