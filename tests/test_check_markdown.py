@@ -59,6 +59,12 @@ def test_quoted_path_is_checked_against_its_limit(docs: Path) -> None:
     assert f"{name} has 2 lines" in errors
 
 
+def test_disabled_changelog_is_not_exempt(docs: Path) -> None:
+    (docs / "release-please-config.json").write_text('{"packages": {".": {"skip-changelog": true}}}')
+    (docs / "CHANGELOG.md").write_text("unexpected")
+    assert "CHANGELOG.md is not in" in "\n".join(problems())
+
+
 def test_custom_changelog_only_exempts_its_configured_path(docs: Path) -> None:
     (docs / "release-please-config.json").write_text('{"packages": {"docs": {"changelog-path": "changes.md"}}}')
     (docs / "docs").mkdir()

@@ -30,17 +30,14 @@ test('GitHub must sign the commit attributed to the bot', () => {
 
 function files(version) {
   const project = `name = "cnpj-data-pipeline"\nversion = "${version}"\n`;
-  const history = '## [1.0.0](old)\n\nOriginal release\n';
-  const entry = `## [${version}](https://github.com/${repo}/compare/v1.0.0...v${version}) (2026-12-16)\n\n* Fix\n\n`;
   return {
     '.release-please-manifest.json': `{\n  ".": "${version}"\n}\n`,
-    'CHANGELOG.md': '# CHANGELOG\n\n<!-- version list -->\n\n' + (version === '1.0.0' ? '' : entry) + history,
     'pyproject.toml': '[project]\n' + project,
     'uv.lock': '[[package]]\n' + project + '[[package]]\nname = "dependency"\nversion = "1.0.0"\n',
   };
 }
 
-test('only a single coherent version bump and prepended changelog qualify', t => {
+test('only a single coherent version bump in the three release files qualifies', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'review-policy-'));
   t.after(() => rmSync(cwd, { recursive: true, force: true }));
   const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
@@ -48,12 +45,13 @@ test('only a single coherent version bump and prepended changelog qualify', t =>
   git('config', 'user.name', 'test');
   git('config', 'user.email', 'test@example.org');
   function commit(contents, ...parents) {
+    git('read-tree', '--empty');
     for (const [name, text] of Object.entries(contents)) writeFileSync(join(cwd, name), text);
-    git('add', '.');
+    git('add', '--', ...Object.keys(contents));
     return git('commit-tree', git('write-tree'), '-m', 'release', ...parents);
   }
   const base = commit(files('1.0.0'));
-  const check = (sha, target = base) => releaseDiff({ base: { sha: target }, head: { sha } }, repo, cwd);
+  const check = (sha, target = base) => releaseDiff({ base: { sha: target }, head: { sha } }, cwd);
   const next = files('1.0.1');
   const valid = commit(next, '-p', base);
   assert.ok(check(valid));
@@ -68,10 +66,8 @@ test('only a single coherent version bump and prepended changelog qualify', t =>
     { 'uv.lock': next['uv.lock'].replace('1.0.0', '1.0.1') },
     { 'pyproject.toml': next['pyproject.toml'].replace('1.0.1', '1.0.2') },
     { 'pyproject.toml': next['pyproject.toml'] + 'dependencies = ["extra"]\n' },
-    { 'CHANGELOG.md': next['CHANGELOG.md'].replace('Original', 'Rewritten') },
-    { 'CHANGELOG.md': next['CHANGELOG.md'].replace('1.0.1', '1.0.2') },
-    { 'CHANGELOG.md': next['CHANGELOG.md'].replace('* Fix', '* Fix\n\n  ##\t[1.0.2](extra)') },
     { 'main.py': 'changed' },
+    { 'CHANGELOG.md': 'unexpected changelog' },
   ]) assert.ok(!check(commit({ ...next, ...change }, '-p', base)), JSON.stringify(change));
   git('read-tree', valid);
   git('update-index', '--chmod=+x', 'pyproject.toml');
