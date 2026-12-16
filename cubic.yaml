@@ -1,0 +1,4 @@
+reviews:
+  ignore:
+    head_branches:
+      - release-please--branches--main
