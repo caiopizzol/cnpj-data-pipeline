@@ -1625,14 +1625,15 @@ def test_monthly_run_excludes_ecf_before_replace_and_export(cfg: Config, output_
     cfg.process_workers = 2
     with (
         patch("sys.argv", ["cnpj-pipeline"]),
-        patch("main.Downloader") as downloader,
-        patch("database.Database") as database,
+        patch("main.Downloader", spec_set=True) as downloader,
+        patch("database.Database", spec_set=True) as database,
         patch("main.run_postgres") as postgres,
         patch("main.run_parquet") as parquet,
     ):
-        downloader.return_value.get_latest_directory.return_value = "2026-12"
-        downloader.return_value.get_directory_files.return_value = ["Empresas0.zip", "entidades-lucro-real.zip"]
-        database.return_value.get_processed_files.return_value = set()
+        dl = mock_member(downloader, "return_value")
+        mock_member(dl, "get_latest_directory").return_value = "2026-12"
+        mock_member(dl, "get_directory_files").return_value = ["Empresas0.zip", "entidades-lucro-real.zip"]
+        mock_member(mock_member(database, "return_value"), "get_processed_files").return_value = set()
         main(cfg)
         runner = postgres if output_format == "postgres" else parquet
         assert runner.call_args.args[0] == ["Empresas0.zip"]
