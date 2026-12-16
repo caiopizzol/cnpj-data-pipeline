@@ -43,7 +43,7 @@ EXPECTED_COUNTS = {
 ENRICHED_SUPPLEMENTAL_MOTIVO_32 = "Inexistente De Fato – Ade/Cosar"
 
 
-def fetch_row(cur: cursor):
+def fetch_row(cur: cursor) -> tuple[object, ...]:
     row = cur.fetchone()
     assert row is not None
     return row
@@ -52,7 +52,9 @@ def fetch_row(cur: cursor):
 def count_rows(db: Database, table: str) -> int:
     with db.connect().cursor() as cur:
         cur.execute(f"SELECT count(*) FROM {table}")
-        return fetch_row(cur)[0]
+        count = fetch_row(cur)[0]
+        assert isinstance(count, int)
+        return count
 
 
 def load_source_fixtures(db: Database) -> None:

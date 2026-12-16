@@ -43,12 +43,14 @@ include_namespace_packages = true
 
 [dependency-groups]
 dev = [
+    "basedpyright>=1.40.2",
+    "msgspec>=0.23.0",
     "numpy>=2.4.6",
     "pyarrow-stubs>=20.0.0.20260819",
-    "pyright==1.1.411",
+    "pyright==1.1.414",
     "pytest>=9.0.2",
     "pytest-cov>=7.0.0",
-    "ruff>=0.8.0",
+    "ruff>=0.17.7",
 ]
 
 [tool.ruff]
@@ -56,7 +58,16 @@ line-length = 120
 target-version = "py311"
 
 [tool.ruff.lint]
-select = ["E", "F", "I"]
+select = ["E", "F", "I", "S101", "T20", "TID251"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"typing.Any".msg = "Use a concrete type or narrow an object."
+"typing_extensions.Any".msg = "Use a concrete type or narrow an object."
+"typing.cast".msg = "Validate the value and narrow its type."
+"typing_extensions.cast".msg = "Validate the value and narrow its type."
 
 [tool.pyright]
 typeCheckingMode = "strict"

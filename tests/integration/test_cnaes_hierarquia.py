@@ -1,3 +1,4 @@
+import msgspec
 import pytest
 
 from database import Database
@@ -94,7 +95,7 @@ class TestRecipeCnaesHierarquia:
         independent restatement of the mapping (not imported from the recipe)."""
         with test_db.connect().cursor() as cur:
             cur.execute("SELECT codigo, divisao, secao FROM cnaes_hierarquia")
-            rows = cur.fetchall()
+            rows = msgspec.convert(cur.fetchall(), type=list[tuple[str, str, str]])
         mismatches = [
             (codigo, divisao, secao, self._expected_secao(divisao))
             for codigo, divisao, secao in rows

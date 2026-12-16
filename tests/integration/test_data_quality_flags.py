@@ -1,3 +1,4 @@
+import msgspec
 import pytest
 
 from database import Database
@@ -72,7 +73,7 @@ class TestRecipeDataQualityFlags:
                 FROM data_quality_flags
                 LIMIT 10
             """)
-            for cnpj, basico, ordem, dv in cur.fetchall():
+            for cnpj, basico, ordem, dv in msgspec.convert(cur.fetchall(), type=list[tuple[str, str, str, str]]):
                 assert cnpj == basico + ordem + dv, f"{cnpj} != {basico}+{ordem}+{dv}"
                 assert len(cnpj) == 14, f"cnpj wrong length: {cnpj}"
 

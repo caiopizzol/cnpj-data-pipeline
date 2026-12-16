@@ -1,10 +1,10 @@
 """Exercise the Parquet pipeline against a local WebDAV source."""
 
-import json
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
 
+import msgspec
 import polars as pl
 import pyarrow.parquet as pq
 import pytest
@@ -12,6 +12,7 @@ from polars.testing import assert_frame_equal
 
 from config import Config
 from main import main
+from parquet_writer import Manifest
 
 
 @pytest.mark.parametrize("workers", [1, 2])
@@ -82,7 +83,7 @@ def test_parquet_download_and_retry_match_clean_export(
             "empresas.parquet",
             "manifest.json",
         ]
-        manifest = json.loads((output / "manifest.json").read_text())
+        manifest = msgspec.json.decode((output / "manifest.json").read_bytes(), type=Manifest)
         assert manifest["sourceMonth"] == "2024-01"
         assert manifest["schemaVersion"] == "2"
         for table, expected in (("cnaes", cnaes), ("empresas", empresas)):
@@ -160,6 +161,6 @@ def test_retry_runs_failed_post_file_command_without_reloading_table(
         name: content for name, content in previous_output.items() if name.endswith(".parquet")
     }
     assert (
-        json.loads((output / "manifest.json").read_text())["tables"]
-        == json.loads(previous_output["manifest.json"])["tables"]
+        msgspec.json.decode((output / "manifest.json").read_bytes(), type=Manifest)["tables"]
+        == msgspec.json.decode(previous_output["manifest.json"], type=Manifest)["tables"]
     )

@@ -4,11 +4,13 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import msgspec
 import polars as pl
 import pyarrow.parquet as pq
 import pytest
 
-from parquet_writer import ParquetWriter
+from parquet_writer import Manifest, ParquetWriter
+from tests.mocks import mock_member
 
 
 @pytest.fixture
@@ -133,6 +135,28 @@ class TestClose:
 
 
 class TestWriteManifest:
+    @pytest.mark.parametrize(
+        "metadata, expected",
+        [
+            (None, "unknown"),
+            ("[project]", "unknown"),
+            ("project.version = 42", "unknown"),
+            ('project.version = "1.2.3"', "1.2.3"),
+        ],
+    )
+    def test_pipeline_version_from_project_metadata(
+        self,
+        writer: ParquetWriter,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        metadata: str | None,
+        expected: str,
+    ) -> None:
+        monkeypatch.setattr("parquet_writer.__file__", str(tmp_path / "parquet_writer.py"))
+        if metadata is not None:
+            (tmp_path / "pyproject.toml").write_text(metadata)
+        assert writer.write_manifest()["pipelineVersion"] == expected
+
     def test_writes_manifest_json(
         self,
         writer: ParquetWriter,
@@ -151,7 +175,7 @@ class TestWriteManifest:
         manifest_path = output_dir / "manifest.json"
         assert manifest_path.exists()
 
-        saved = json.loads(manifest_path.read_text())
+        saved = msgspec.json.decode(manifest_path.read_bytes(), type=Manifest)
         assert saved["totals"]["rows"] == 7
         assert saved["totals"]["files"] > 0
         assert saved["totals"]["sizeBytes"] > 0
@@ -246,16 +270,16 @@ class TestZstdCompression:
 
 
 def test_abort_releases_other_writers_after_close_failure(writer: ParquetWriter) -> None:
-    failed = MagicMock()
-    failed.close.side_effect = OSError("disk full")
-    other = MagicMock()
+    failed = MagicMock(spec_set=pq.ParquetWriter)
+    mock_member(failed, "close").side_effect = OSError("disk full")
+    other = MagicMock(spec_set=pq.ParquetWriter)
     with patch("parquet_writer.pq.ParquetWriter", side_effect=[failed, other]):
         writer.write_batch(pl.DataFrame({"codigo": ["01"]}), "cnaes")
         writer.write_batch(pl.DataFrame({"codigo": ["02"]}), "motivos")
         writer.abort()
         writer.abort()
-    failed.close.assert_called_once()
-    other.close.assert_called_once()
+    mock_member(failed, "close").assert_called_once()
+    mock_member(other, "close").assert_called_once()
 
 
 @pytest.mark.parametrize("typed", [False, True])
@@ -395,5 +419,17 @@ def test_ecf_missing_year_cannot_replace_published_table(tmp_path: Path) -> None
     writer = ParquetWriter(tmp_path, source_month="regimes-tributarios@new")
     writer.write_batch(pl.DataFrame({"ano": [None]}, schema={"ano": pl.String}), table)
     with pytest.raises(ValueError, match="Missing ECF tax year"):
+        writer.close()
+    assert path.read_bytes() == b"previous"
+
+
+@pytest.mark.parametrize("year", [True, 2024.5])
+def test_invalid_ecf_year_type_preserves_published_table(tmp_path: Path, year: bool | float) -> None:
+    table = "regimes_tributarios"
+    path = tmp_path / f"{table}.parquet"
+    path.write_bytes(b"previous")
+    writer = ParquetWriter(tmp_path, source_month="regimes-tributarios@new")
+    writer.write_batch(pl.DataFrame({"ano": [year]}), table)
+    with pytest.raises(ValueError, match="text or integer ECF tax year"):
         writer.close()
     assert path.read_bytes() == b"previous"

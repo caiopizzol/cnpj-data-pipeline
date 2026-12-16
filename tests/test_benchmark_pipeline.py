@@ -6,14 +6,38 @@ import subprocess
 import sys
 from pathlib import Path
 from threading import Event
+from typing import TypedDict
 from unittest.mock import patch
 
+import msgspec
 import polars as pl
 import pytest
 import requests
 
 from config import Config
 from scripts.benchmark_pipeline import logical_sha256, main, measure, prepare, sha256
+
+
+class Sample(TypedDict):
+    sample: str
+    source_month: str
+    member: str
+    archive_sha256: str
+    sample_sha256: str
+    sample_rows: int
+    resumed_preparation: bool
+    download_and_crc_seconds: float
+
+
+class Measurement(TypedDict):
+    rows: int
+    typed: bool
+    input_sha256: str
+    processing_seconds: float
+    writing_seconds: float
+    total_seconds: float
+    peak_process_rss_bytes_before_verification: int
+    output_logical_sha256: str
 
 
 def test_prepare_and_measure_real_http_sample(
@@ -27,7 +51,7 @@ def test_prepare_and_measure_real_http_sample(
         "sys.argv", ["benchmark", "prepare", "2024-01", "Cnaes.zip", str(work), "--base-url", base_url, "--rows", "1"]
     )
     main()
-    preparation = json.loads((work / "sample.json").read_text())
+    preparation = msgspec.json.decode((work / "sample.json").read_bytes(), type=Sample)
     source = Path(preparation["sample"])
     assert preparation["source_month"] == "2024-01"
     assert preparation["member"] == "CNAECSV.csv"
@@ -41,7 +65,7 @@ def test_prepare_and_measure_real_http_sample(
     output = tmp_path / "output"
     monkeypatch.setattr("sys.argv", ["benchmark", "run", str(source), str(output), "--typed"])
     runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/benchmark_pipeline.py"), run_name="__main__")
-    report = json.loads((output / "measurement.json").read_text())
+    report = msgspec.json.decode((output / "measurement.json").read_bytes(), type=Measurement)
     assert report["rows"] == 1
     assert report["typed"] is True
     assert report["input_sha256"] == preparation["sample_sha256"]
@@ -110,7 +134,7 @@ def test_prepare_retries_cached_zip_after_sampling_failure(
     assert result["resumed_preparation"] is True
     assert result["sample_rows"] == 1
     assert downloads == ["/2024-01/Cnaes.zip"]
-    report = json.loads((tmp_path / "sample/sample.json").read_text())
+    report = msgspec.json.decode((tmp_path / "sample/sample.json").read_bytes(), type=Sample)
     assert report["download_and_crc_seconds"] > 0
     assert config.keep_files is keep_files
 

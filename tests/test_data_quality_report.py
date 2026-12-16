@@ -1,12 +1,15 @@
 """Tests for scripts/data_quality_report.py."""
 
 import argparse
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
+from psycopg2.extensions import connection
+from psycopg2.extensions import cursor as pg_cursor
 
 from scripts import data_quality_report as report_module
 from scripts.data_quality_report import cnpj_expected_dv, format_report, sample_pct
+from tests.mocks import mock_member
 
 
 def _base_measurements(enriched_orphans: report_module.EnrichedMeasurement) -> report_module.Measurements:
@@ -127,7 +130,7 @@ def test_cli_report_scope_matches_measurement_sampling(
 ) -> None:
     """The printed scope distinguishes check-digit sampling from full-table measurements."""
     monkeypatch.setenv("DATABASE_URL", "postgresql://unused/test")
-    conn = Mock()
+    conn = Mock(spec_set=connection)
     monkeypatch.setattr(report_module.psycopg2, "connect", Mock(return_value=conn))
     measurements = _base_measurements({"available": False, "rows": []})
     measure_digits = Mock(return_value=measurements["cnpj_check_digits"])
@@ -151,13 +154,44 @@ def test_cli_report_scope_matches_measurement_sampling(
     measure_digits.assert_called_once_with(conn, sample_pct=expected_sample)
     for measurement in full_table_measurements.values():
         measurement.assert_called_once_with(conn)
-    conn.close.assert_called_once_with()
+    mock_member(conn, "close").assert_called_once_with()
 
 
-def test_count_query_without_row_fails() -> None:
-    from unittest.mock import MagicMock
-
-    conn = MagicMock()
-    conn.cursor.return_value.__enter__.return_value.fetchone.return_value = None
-    with pytest.raises(RuntimeError, match="Count query returned no row"):
+@pytest.mark.parametrize(
+    "row, message",
+    [(None, "Count query returned no row"), ((), "Expected an integer"), (("42",), "Expected an integer")],
+)
+def test_invalid_count_query_result_fails(row: tuple[object, ...] | None, message: str) -> None:
+    conn = MagicMock(spec_set=connection)
+    cursor = MagicMock(spec_set=pg_cursor)
+    mock_member(cursor, "fetchone").return_value = row
+    context = MagicMock()
+    context.__enter__ = MagicMock(return_value=cursor)
+    mock_member(conn, "cursor").return_value = context
+    with pytest.raises(RuntimeError, match=message):
         report_module.measure_exterior_uf(conn)
+
+
+def test_check_digits_distinguishes_invalid_text_and_wrong_column_types() -> None:
+    conn = MagicMock(spec_set=connection)
+    cursor = MagicMock(spec_set=pg_cursor)
+    context = MagicMock()
+    context.__enter__ = MagicMock(return_value=cursor)
+    mock_member(conn, "cursor").return_value = context
+    cursor.__iter__ = MagicMock(return_value=iter([("00000000", "0001", "91"), ("bad", "0001", "91")]))
+    result = report_module.measure_cnpj_check_digits(conn)
+    assert result["total"] == 2
+    assert result["valid"] == result["invalid"] == 1
+    assert result["examples"][0]["expected"] == "<malformed-input>"
+
+    cursor.__iter__ = MagicMock(return_value=iter([("00000000", "0001", None)]))
+    with pytest.raises(ValueError, match="Expected text"):
+        report_module.measure_cnpj_check_digits(conn)
+
+
+def test_missing_database_url_reports_to_stderr(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    assert report_module.main([]) == 1
+    assert capsys.readouterr().err == "DATABASE_URL not set\n"

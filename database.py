@@ -31,6 +31,14 @@ CREATE INDEX IF NOT EXISTS idx_regimes_tributarios_ano ON regimes_tributarios(an
 """
 
 
+def _text_column(row: tuple[object, ...]) -> str:
+    match row:
+        case (str() as value,):
+            return value
+        case _:
+            raise ValueError("Expected a single text column")
+
+
 class Database:
     """PostgreSQL database handler with temp table upsert."""
 
@@ -59,7 +67,7 @@ class Database:
             except psycopg2.OperationalError:
                 if attempt == self.retry_attempts - 1:
                     raise
-                time.sleep(2**attempt)
+                time.sleep(1 << attempt)
 
         raise ValueError("retry_attempts must be positive")
 
@@ -153,7 +161,7 @@ class Database:
                     "SELECT filename FROM processed_files WHERE directory = %s",
                     (directory,),
                 )
-                return {row[0] for row in cur.fetchall()}
+                return {_text_column(row) for row in cur.fetchall()}
         except Exception as e:
             logger.error(f"Failed to get processed files: {e}")
             raise
@@ -268,7 +276,7 @@ class Database:
             (table_name,),
         )
 
-        primary_keys = [row[0] for row in cur.fetchall()]
+        primary_keys = [_text_column(row) for row in cur.fetchall()]
         self._pk_cache[table_name] = primary_keys
         return primary_keys
 

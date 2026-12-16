@@ -25,6 +25,7 @@ from downloader import (
     RemoteFile,
 )
 from processor import process_file
+from tests.mocks import mock_member
 
 
 def _webdav_xml(entries: list[str]) -> bytes:
@@ -210,8 +211,10 @@ class TestGetAvailableDirectories:
     def test_raises_on_http_error(self, downloader: DownloadProbe) -> None:
         """Test that HTTP errors (404, 500) are propagated."""
         with patch("requests.request") as mock_req:
-            mock_req.return_value = MagicMock()
-            mock_req.return_value.raise_for_status.side_effect = requests.exceptions.HTTPError("404")
+            mock_req.return_value = MagicMock(spec=requests.Response)
+            mock_member(
+                mock_member(mock_req, "return_value"), "raise_for_status"
+            ).side_effect = requests.exceptions.HTTPError("404")
 
             with pytest.raises(requests.exceptions.HTTPError):
                 downloader.get_available_directories()
@@ -255,8 +258,10 @@ class TestGetDirectoryFiles:
     def test_raises_on_http_error(self, downloader: DownloadProbe) -> None:
         """Test that HTTP errors are propagated."""
         with patch("requests.request") as mock_req:
-            mock_req.return_value = MagicMock()
-            mock_req.return_value.raise_for_status.side_effect = requests.exceptions.HTTPError("404")
+            mock_req.return_value = MagicMock(spec=requests.Response)
+            mock_member(
+                mock_member(mock_req, "return_value"), "raise_for_status"
+            ).side_effect = requests.exceptions.HTTPError("404")
 
             with pytest.raises(requests.exceptions.HTTPError):
                 downloader.get_directory_files("2024-03")
@@ -264,6 +269,17 @@ class TestGetDirectoryFiles:
 
 class TestDownloadAndExtract:
     """Test download and ZIP extraction functionality."""
+
+    def test_rejects_decoded_text_before_writing_to_partial(self, downloader: DownloadProbe, tmp_path: Path) -> None:
+        response = MagicMock(spec=requests.Response, headers={"content-length": "3"}, status_code=200)
+        mock_member(response, "iter_content").return_value = ["abc"]
+        with (
+            patch("requests.get", return_value=response),
+            pytest.raises(DownloadIncompleteError, match="Expected bytes"),
+        ):
+            downloader.download_and_extract("2024-03", "Cnaes.zip")
+        assert (tmp_path / "Cnaes.zip.2024-03.part").read_bytes() == b""
+        assert not (tmp_path / "Cnaes.zip").exists()
 
     def test_retries_on_failure_then_succeeds(self, downloader: DownloadProbe, tmp_path: Path) -> None:
         """Test that download retries on failure and succeeds on later attempt."""

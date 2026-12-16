@@ -1,0 +1,8 @@
+{
+  "extends": "./pyproject.toml",
+  "reportAny": "error",
+  "reportExplicitAny": "error",
+  "reportMatchNotExhaustive": "error",
+  "reportTypedDictNotRequiredAccess": "error",
+  "enableTypeIgnoreComments": false
+}

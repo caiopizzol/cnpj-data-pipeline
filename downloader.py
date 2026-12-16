@@ -432,7 +432,7 @@ class Downloader:
                     failures_without_progress += 1
                 if failures_without_progress >= self.config.retry_attempts:
                     raise
-                backoff = self.config.retry_delay * (2 ** max(0, failures_without_progress - 1))
+                backoff = self.config.retry_delay * (1 << max(0, failures_without_progress - 1))
                 time.sleep(min(backoff, MAX_RETRY_BACKOFF_SECONDS))
 
     def _download_zip_once(self, url: str, filename: str, zip_path: Path, part_path: Path) -> None:
@@ -492,7 +492,10 @@ class Downloader:
         ) as pbar:
             with part_path.open("ab") as f:
                 try:
-                    for chunk in response.iter_content(chunk_size=8192):
+                    chunks: Iterator[object] = response.iter_content(chunk_size=8192)
+                    for chunk in chunks:
+                        if not isinstance(chunk, bytes):
+                            raise DownloadIncompleteError(f"Expected bytes while downloading {filename}")
                         now = monotonic()
                         if not chunk:
                             if now - last_byte_at > self.config.stall_timeout:
@@ -555,7 +558,8 @@ class Downloader:
             seen.add(id(current))
             if isinstance(current, (urllib3.exceptions.ReadTimeoutError, TimeoutError)):
                 return True
-            stack.extend(arg for arg in current.args if isinstance(arg, BaseException))
+            arguments: tuple[object, ...] = current.args
+            stack.extend(arg for arg in arguments if isinstance(arg, BaseException))
             for linked in (current.__cause__, current.__context__):
                 if linked is not None:
                     stack.append(linked)

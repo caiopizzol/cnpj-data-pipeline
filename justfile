@@ -40,9 +40,11 @@ test:
 # Check Python types strictly
 typecheck:
     uv run --frozen pyright
+    uv run --frozen basedpyright --warnings --project basedpyrightconfig.json
 
 # Run all checks (lint, format, typecheck, test)
 check:
+    uv run --frozen basedpyright --warnings --project basedpyrightconfig.json
     sh scripts/lint.sh
     uv run --frozen ruff check . && uv run --frozen ruff format --check . && uv run --frozen pyright && uv run --frozen pytest --cov
 

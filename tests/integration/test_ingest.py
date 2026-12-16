@@ -1,5 +1,7 @@
 from datetime import date
 
+import msgspec
+
 from database import Database
 from processor import process_file
 from tests.integration.support import (
@@ -45,10 +47,10 @@ class TestFullPipeline:
         with test_db.connect().cursor() as cur:
             cur.execute("SELECT codigo FROM cnaes LIMIT 1")
             codigo = fetch_row(cur)[0]
-            assert len(codigo) == 7, f"CNAE code wrong length: {codigo}"
+            assert isinstance(codigo, str) and len(codigo) == 7, f"CNAE code wrong length: {codigo}"
 
             cur.execute("SELECT DISTINCT pais FROM estabelecimentos WHERE pais IS NOT NULL LIMIT 5")
-            for (pais,) in cur.fetchall():
+            for (pais,) in msgspec.convert(cur.fetchall(), type=list[tuple[str]]):
                 assert len(pais) == 3, f"Country code not padded: {pais}"
 
             cur.execute("SELECT capital_social FROM empresas WHERE capital_social IS NOT NULL LIMIT 1")

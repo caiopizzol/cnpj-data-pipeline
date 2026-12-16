@@ -11,7 +11,6 @@ import os
 import platform
 import resource
 import sys
-import tomllib
 from collections.abc import Generator
 from contextlib import closing, contextmanager
 from importlib.metadata import version
@@ -26,6 +25,7 @@ from psycopg2.extensions import make_dsn
 
 from database import Database
 from file_types import get_file_type
+from parquet_writer import read_pipeline_version
 from processor import process_file
 from scripts.benchmark_pipeline import sha256
 
@@ -65,13 +65,15 @@ def verify(db: Database, source: Path, table: str, columns: list[str], batch_siz
             ).format(cols=names, table=sql.Identifier(table))
         )
         difference = cur.fetchone()
-        assert difference is not None
+        if not difference or not isinstance(difference[0], bool):
+            raise RuntimeError("Expected a boolean from the comparison query")
         if difference[0]:
             raise ValueError("Stored values differ from the sample (conflicting duplicate keys are unsupported)")
         cur.execute(sql.SQL("SELECT count(*) FROM {}").format(sql.Identifier(table)))
         count = cur.fetchone()
-        assert count is not None
-        return int(count[0])
+        if not count or not isinstance(count[0], int):
+            raise RuntimeError("Expected an integer from the count query")
+        return count[0]
 
 
 def measure(source: Path, output: Path, batch_size: int, strategy: str, admin_url: str) -> dict[str, object]:
@@ -96,7 +98,12 @@ def measure(source: Path, output: Path, batch_size: int, strategy: str, admin_ur
                 "('server_version', 'shared_buffers', 'work_mem', 'fsync', 'synchronous_commit', "
                 "'full_page_writes', 'max_wal_size', 'checkpoint_timeout') ORDER BY name"
             )
-            settings = {name: {"value": value, "unit": unit} for name, value, unit in cur.fetchall()}
+            settings: dict[str, dict[str, str | None]] = {}
+            rows_raw: list[tuple[object, ...]] = cur.fetchall()
+            for name, value, unit in rows_raw:
+                if not isinstance(name, str) or not isinstance(value, str) or not isinstance(unit, str | None):
+                    raise RuntimeError("Unexpected PostgreSQL setting")
+                settings[name] = {"value": value, "unit": unit}
         db.connect().commit()
         load = db.bulk_upsert if strategy == "upsert" else db.bulk_insert
         processing = writing = 0.0
@@ -152,9 +159,7 @@ def measure(source: Path, output: Path, batch_size: int, strategy: str, admin_ur
                 "python": platform.python_version(),
                 "polars": pl.__version__,
                 "psycopg2": version("psycopg2-binary"),
-                "pipeline_version": tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())[
-                    "project"
-                ]["version"],
+                "pipeline_version": read_pipeline_version(),
                 "cpu_count": os.cpu_count(),
                 "polars_threads": pl.thread_pool_size(),
             },
@@ -163,17 +168,24 @@ def measure(source: Path, output: Path, batch_size: int, strategy: str, admin_ur
     return result
 
 
+class Arguments(argparse.Namespace):
+    source: Path
+    output: Path
+    batch_size: int
+    strategy: str
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--batch-size", type=int, default=500_000)
     parser.add_argument("--strategy", choices=("upsert", "replace"), default="upsert")
-    args = parser.parse_args()
+    args = parser.parse_args(namespace=Arguments())
     result = measure(
         args.source, args.output, args.batch_size, args.strategy, os.environ.get("BENCHMARK_DATABASE_URL", "")
     )
-    print(json.dumps(result, indent=2))
+    sys.stdout.write(json.dumps(result, indent=2) + "\n")
 
 
 if __name__ == "__main__":
