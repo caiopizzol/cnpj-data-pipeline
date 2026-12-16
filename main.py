@@ -470,7 +470,11 @@ def main(cfg: Config | None = None) -> None:
                 else:
                     remote_directory = downloader.get_latest_directory()
                 tracking_directory = remote_directory
-                all_files = downloader.get_directory_files(remote_directory)
+                all_files = [
+                    name
+                    for name in downloader.get_directory_files(remote_directory)
+                    if get_zip_file_type(name) != ECF_FILE_TYPE
+                ]
                 unsupported = [name for name in all_files if get_zip_file_type(name) is None]
 
             if unsupported:
