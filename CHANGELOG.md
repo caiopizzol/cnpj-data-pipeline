@@ -2,6 +2,26 @@
 
 <!-- version list -->
 
+## [1.39.0](https://github.com/caiopizzol/cnpj-data-pipeline/compare/v1.38.10...v1.39.0) (2026-12-16)
+
+
+### Features
+
+* **cli:** download and run ECF tax regimes separately ([#60](https://github.com/caiopizzol/cnpj-data-pipeline/issues/60)) ([#156](https://github.com/caiopizzol/cnpj-data-pipeline/issues/156)) ([87ffc26](https://github.com/caiopizzol/cnpj-data-pipeline/commit/87ffc26a7385239bfff5c825efdf9e7a26a44381))
+* **processor:** support UTF-8 comma-delimited ECF CSVs and normalize CNPJ/SCP ([#60](https://github.com/caiopizzol/cnpj-data-pipeline/issues/60)) ([#152](https://github.com/caiopizzol/cnpj-data-pipeline/issues/152)) ([abe220a](https://github.com/caiopizzol/cnpj-data-pipeline/commit/abe220a727e619b59829d01cbe397b03f19b28ac))
+* **recipes,docs:** add ECF join recipe and documentation ([#60](https://github.com/caiopizzol/cnpj-data-pipeline/issues/60)) ([#158](https://github.com/caiopizzol/cnpj-data-pipeline/issues/158)) ([3fd24ec](https://github.com/caiopizzol/cnpj-data-pipeline/commit/3fd24ecbf2aad82264ba29d8bdb84c5ddd3ca347))
+* **schema:** add regimes_tributarios table and ECF file mappings ([#60](https://github.com/caiopizzol/cnpj-data-pipeline/issues/60)) ([#151](https://github.com/caiopizzol/cnpj-data-pipeline/issues/151)) ([a3d155d](https://github.com/caiopizzol/cnpj-data-pipeline/commit/a3d155d7ce4372c383af45985c65278a79bc74f3))
+
+
+### Bug Fixes
+
+* **ci:** update README contributors through pull requests ([#166](https://github.com/caiopizzol/cnpj-data-pipeline/issues/166)) ([dbd63c0](https://github.com/caiopizzol/cnpj-data-pipeline/commit/dbd63c03fc22407868a3fa59ce7f74ea4bc30096))
+
+
+### Performance Improvements
+
+* **search:** optimize company name lookups ([#142](https://github.com/caiopizzol/cnpj-data-pipeline/issues/142)) ([fb8e90c](https://github.com/caiopizzol/cnpj-data-pipeline/commit/fb8e90cbb2acc6060ddc595f548364851f95ab2b))
+
 ## [1.38.10](https://github.com/caiopizzol/cnpj-data-pipeline/compare/v1.38.9...v1.38.10) (2026-10-18)
 
 
