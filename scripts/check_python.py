@@ -7,7 +7,6 @@ from collections.abc import Generator, Iterator
 from enum import Enum, auto
 from io import BytesIO, StringIO
 from pathlib import Path
-from typing import NamedTuple
 
 OUTPUT_LINE_LIMIT = 4
 
@@ -21,9 +20,14 @@ Bindings = dict[str, str | Dynamic]
 BindingKey = frozenset[tuple[str, str | Dynamic]]
 
 
-class Outcome(NamedTuple):
-    bindings: Bindings
-    continues: bool
+class Exit(Enum):
+    NORMAL = auto()
+    RAISE = auto()
+    RETURN = auto()
+    LOOP = auto()
+
+
+Exits = dict[tuple[Exit, BindingKey], Bindings]
 
 
 def written_text(node: ast.expr, values: Bindings) -> str:
@@ -163,7 +167,7 @@ def shadowed_names(node: ast.AST) -> Iterator[str]:
 
 def blocks(tree: ast.stmt) -> Iterator[tuple[ast.AST, list[ast.stmt]]]:
     match tree:
-        case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef() | ast.With() | ast.AsyncWith():
+        case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef():
             yield tree, tree.body
         case ast.While() | ast.For() | ast.AsyncFor():
             yield tree, tree.body
@@ -220,68 +224,109 @@ def condition_bindings(test: ast.expr, inherited: Bindings) -> tuple[Bindings, B
     return values, values
 
 
+def merge_paths(paths: list[Bindings | None]) -> Bindings | None:
+    common: Bindings | None = None
+    for bindings in paths:
+        if bindings is not None:
+            common = bindings if common is None else shared_bindings(common, bindings)
+    return common
+
+
+def catches_exceptions(node: ast.With | ast.AsyncWith) -> bool:
+    for item in node.items:
+        match item.context_expr:
+            case ast.Call(func=ast.Name(id=name) | ast.Attribute(attr=name)):
+                if name in {"raises", "suppress", "assertRaises", "assertRaisesRegex"}:
+                    return True
+            case _:
+                pass
+    return False
+
+
 def check_branches(
-    node: ast.If | ast.Try | ast.TryStar, values: Bindings, failures: dict[BindingKey, Bindings] | None
-) -> Generator[tuple[int, str], None, Outcome]:
-    paths: list[Outcome] = []
+    node: ast.If | ast.Try | ast.TryStar | ast.With | ast.AsyncWith, values: Bindings, exits: Exits | None
+) -> Generator[tuple[int, str], None, Bindings | None]:
     if isinstance(node, ast.If):
         positive, negative = condition_bindings(node.test, values)
-        paths.append((yield from check_block(node, node.body, positive, failures)))
-        paths.append((yield from check_block(node, node.orelse, negative, failures)))
-    else:
-        caught: dict[BindingKey, Bindings] = {}
-        normal = yield from check_block(node, node.body, values, caught)
-        if normal.continues and node.orelse:
-            normal = yield from check_block(node, node.orelse, normal.bindings, failures)
-        paths.append(normal)
-        for handler in node.handlers:
-            for incoming in caught.values() or [values]:
-                paths.append((yield from check_block(handler, handler.body, incoming, failures)))
+        passed = yield from check_block(node, node.body, positive, exits)
+        failed = yield from check_block(node, node.orelse, negative, exits)
+        return merge_paths([passed, failed])
 
-    common: Bindings | None = None
-    cleanup: dict[BindingKey, Outcome] = {}
-    for bindings, continues in paths:
-        if not isinstance(node, ast.If) and node.finalbody:
-            key = frozenset(bindings.items())
-            if key not in cleanup:
-                cleanup[key] = yield from check_block(node, node.finalbody, bindings, failures)
-            final = cleanup[key]
-            bindings = final.bindings
-            continues = continues and final.continues
-        if continues:
-            common = bindings if common is None else shared_bindings(common, bindings)
-    return Outcome(common if common is not None else values, common is not None)
+    pending: Exits = {}
+    normal = yield from check_block(node, node.body, values, pending)
+    if isinstance(node, (ast.With, ast.AsyncWith)):
+        paths = [normal]
+        suppress = catches_exceptions(node)
+        for key, bindings in pending.items():
+            if suppress and key[0] is Exit.RAISE:
+                paths.append(bindings)
+            elif exits is not None:
+                exits[key] = bindings
+        return merge_paths(paths)
+
+    caught = [bindings for (reason, _), bindings in pending.items() if reason is Exit.RAISE]
+    if any(handler.type is None for handler in node.handlers):
+        pending = {key: bindings for key, bindings in pending.items() if key[0] is not Exit.RAISE}
+    if normal is not None and node.orelse:
+        normal = yield from check_block(node, node.orelse, normal, pending)
+    paths = [normal]
+    for handler in node.handlers:
+        for incoming in caught or [values]:
+            paths.append((yield from check_block(handler, handler.body, incoming, pending)))
+    if not node.finalbody:
+        if exits is not None:
+            exits.update(pending)
+        return merge_paths(paths)
+
+    cleanup: dict[BindingKey, Bindings | None] = {}
+    continuing: list[Bindings | None] = []
+    for path in paths:
+        if path is not None:
+            pending[Exit.NORMAL, frozenset(path.items())] = path
+    for (reason, key), bindings in pending.items():
+        if key not in cleanup:
+            cleanup[key] = yield from check_block(node, node.finalbody, bindings, exits)
+        final = cleanup[key]
+        if reason is Exit.NORMAL:
+            continuing.append(final)
+        elif final is not None and exits is not None:
+            exits[reason, frozenset(final.items())] = final.copy()
+    return merge_paths(continuing)
 
 
 def check_block(
     scope: ast.AST,
     body: list[ast.stmt],
     inherited: Bindings,
-    failures: dict[BindingKey, Bindings] | None = None,
-) -> Generator[tuple[int, str], None, Outcome]:
+    exits: Exits | None = None,
+) -> Generator[tuple[int, str], None, Bindings | None]:
+    values = inherited.copy()
     if isinstance(scope, (ast.With, ast.AsyncWith)):
-        values = inherited
         for item in scope.items:
             apply_assignments(item.context_expr, values)
             if item.optional_vars is not None:
                 for name in shadowed_names(item.optional_vars):
                     values.pop(name, None)
     else:
-        values = inherited.copy()
         for name in shadowed_names(scope):
             values.pop(name, None)
     for node in body:
-        if failures is not None and (
+        if exits is not None and (
             isinstance(node, (ast.Raise, ast.Assert))
             or any(
                 isinstance(expr, (ast.Call, ast.Await, ast.BinOp, ast.Subscript, ast.Attribute))
                 for expr, _ in expressions(node, values)
             )
         ):
-            failures[frozenset(values.items())] = values.copy()
+            exits[Exit.RAISE, frozenset(values.items())] = values.copy()
         yield from unchecked_calls(node, values)
-        if isinstance(node, (ast.Raise, ast.Return, ast.Break, ast.Continue)):
-            return Outcome(values, False)
+        if isinstance(node, ast.Raise):
+            return None
+        if isinstance(node, (ast.Return, ast.Break, ast.Continue)):
+            if exits is not None:
+                reason = Exit.RETURN if isinstance(node, ast.Return) else Exit.LOOP
+                exits[reason, frozenset(values.items())] = values
+            return None
         if isinstance(node, ast.Assign):
             assigned = dict(pair for target in node.targets for pair in assigned_text(target, node.value, values))
             values.update(assigned)
@@ -298,24 +343,25 @@ def check_block(
                     values[name] = Dynamic.FUNCTION
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             values.pop(node.name, None)
-        elif isinstance(node, (ast.If, ast.Try, ast.TryStar)):
-            outcome = yield from check_branches(node, values, failures)
-            if not outcome.continues:
-                return outcome
-            values.clear()
-            values.update(outcome.bindings)
+        elif isinstance(node, (ast.If, ast.Try, ast.TryStar, ast.With, ast.AsyncWith)):
+            outcome = yield from check_branches(node, values, exits)
+            if outcome is None:
+                return None
+            values = outcome
         for operand, local in comparisons(node, values):
             if nonblank_lines(written_text(operand, local)) >= OUTPUT_LINE_LIMIT:
                 yield operand.lineno, "Record expected output to a file instead of writing four or more lines by hand."
         for child, block in blocks(node):
             method = isinstance(scope, ast.ClassDef) and isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
-            shared = isinstance(child, (ast.With, ast.AsyncWith))
-            outcome = yield from check_block(
-                child, block, inherited if method else values, failures if shared else None
-            )
-            if shared and not outcome.continues:
-                return outcome
-    return Outcome(values, True)
+            if isinstance(child, ast.match_case):
+                yield from check_block(child, block, values, exits)
+            elif exits is not None and isinstance(child, (ast.While, ast.For, ast.AsyncFor)):
+                nested: Exits = {}
+                yield from check_block(child, block, values, nested)
+                exits.update((key, bindings) for key, bindings in nested.items() if key[0] is not Exit.LOOP)
+            else:
+                yield from check_block(child, block, inherited if method else values)
+    return values
 
 
 def unchecked_calls(node: ast.stmt, values: Bindings) -> Iterator[tuple[int, str]]:

@@ -511,3 +511,89 @@ else:
     assert result == expected
 """
     assert [line for line, _ in violations(source)] == [4, 6]
+
+
+@pytest.mark.parametrize("manager", ["pytest.raises", "raises", "contextlib.suppress", "self.assertRaises"])
+def test_exception_manager_can_resume_after_a_raise(manager: str) -> None:
+    source = rf"""with {manager}(ValueError):
+    expected = "a\nb\nc\nd"
+    raise ValueError
+    assert output == expected
+assert output == expected
+"""
+    assert [line for line, _ in violations(source)] == [5]
+
+
+@pytest.mark.parametrize("exit_stmt", ["return", "break", "continue"])
+def test_exception_manager_cannot_suppress_control_transfers(exit_stmt: str) -> None:
+    source = rf"""def test_result():
+    for item in items:
+        with pytest.raises(ValueError):
+            {exit_stmt}
+        assert output == "a\nb\nc\nd"
+"""
+    assert not list(violations(source))
+
+
+@pytest.mark.parametrize("exit_stmt", ["return", "raise ValueError", "run()", "break", "continue"])
+def test_finally_sees_nested_exits_without_changing_normal_bindings(exit_stmt: str) -> None:
+    source = rf"""def test_result():
+    for item in items:
+        try:
+            if invalid:
+                expected = "a\nb\nc\nd"
+                {exit_stmt}
+            expected = path.read_text()
+        finally:
+            assert output == expected
+        assert output == expected
+"""
+    assert [line for line, _ in violations(source)] == [9]
+
+
+@pytest.mark.parametrize("exit_stmt", ["return None", "raise ValueError"])
+def test_outer_cleanup_sees_bindings_after_inner_cleanup(exit_stmt: str) -> None:
+    source = rf"""def test_result():
+    try:
+        try:
+            if invalid:
+                {exit_stmt}
+        finally:
+            expected = "a\nb\nc\nd"
+        expected = recorded
+    finally:
+        assert output == expected
+    assert output == expected
+"""
+    assert [line for line, _ in violations(source)] == [10]
+
+
+def test_catch_all_handler_replaces_the_failed_binding_before_cleanup() -> None:
+    source = r"""try:
+    expected = "a\nb\nc\nd"
+    raise ValueError
+except:
+    expected = recorded
+finally:
+    assert output == expected
+assert output == expected
+"""
+    assert not list(violations(source))
+
+
+@pytest.mark.parametrize("exit_stmt, flagged", [("return", True), ("break", False), ("continue", False)])
+def test_outer_cleanup_only_sees_exits_that_leave_the_loop(exit_stmt: str, flagged: bool) -> None:
+    source = rf"""def test_result():
+    try:
+        for item in items:
+            with context():
+                try:
+                    expected = "a\nb\nc\nd"
+                    {exit_stmt}
+                except ValueError:
+                    pass
+        expected = recorded
+    finally:
+        assert output == expected
+"""
+    assert bool(list(violations(source))) is flagged
