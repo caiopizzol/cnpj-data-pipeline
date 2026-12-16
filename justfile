@@ -63,3 +63,6 @@ data-quality-report *ARGS:
 # Test a Linux Docker image against local PostgreSQL on port 5435
 test-docker IMAGE:
     CNPJ_TEST_IMAGE={{quote(IMAGE)}} uv run --frozen pytest tests/test_docker_recovery.py
+
+verify-recovery:
+    sh scripts/with-postgres.sh uv run --frozen pytest tests/integration/test_cli_recovery.py tests/test_parquet_pipeline.py tests/test_parquet_writer.py tests/integration/test_postgres_interruption.py tests/integration/test_postgres_pipeline.py tests/integration/test_postgres_zip_completion.py tests/integration/test_ecf_refresh.py --junitxml=.verification/recovery.xml

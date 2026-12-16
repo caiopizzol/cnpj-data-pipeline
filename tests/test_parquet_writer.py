@@ -155,6 +155,7 @@ class TestWriteManifest:
         monkeypatch.setattr("parquet_writer.__file__", str(tmp_path / "parquet_writer.py"))
         if metadata is not None:
             (tmp_path / "pyproject.toml").write_text(metadata)
+        writer.close()
         assert writer.write_manifest()["pipelineVersion"] == expected
 
     def test_writes_manifest_json(
@@ -311,6 +312,7 @@ def test_resume_rejects_empty_table(output_dir: Path) -> None:
 @pytest.mark.parametrize("existing", [False, True])
 def test_failed_manifest_write_preserves_published_manifest(tmp_path: Path, existing: bool) -> None:
     writer = ParquetWriter(tmp_path, source_month="2026-08")
+    writer.close()
     manifest_path = tmp_path / "manifest.json"
     previous = b'{"previous": true}'
     if existing:
@@ -332,6 +334,7 @@ def test_failed_manifest_write_preserves_published_manifest(tmp_path: Path, exis
 
 def test_failed_manifest_replace_preserves_previous_and_can_retry(tmp_path: Path) -> None:
     writer = ParquetWriter(tmp_path, source_month="2026-08")
+    writer.close()
     previous = writer.write_manifest(source_month="2026-08")
     with patch.object(Path, "replace", side_effect=OSError("replace failed")):
         with pytest.raises(OSError, match="replace failed"):
@@ -433,3 +436,74 @@ def test_invalid_ecf_year_type_preserves_published_table(tmp_path: Path, year: b
     with pytest.raises(ValueError, match="text or integer ECF tax year"):
         writer.close()
     assert path.read_bytes() == b"previous"
+
+
+def test_only_closed_writers_can_publish(writer: ParquetWriter, sample_empresas: pl.DataFrame) -> None:
+    writer.write_batch(sample_empresas, "empresas")
+    with pytest.raises(RuntimeError, match="closed"):
+        writer.write_manifest()
+    assert not (writer.output_dir / "manifest.json").exists()
+    writer.flush_table("empresas")
+    with pytest.raises(RuntimeError, match="finalized"):
+        writer.write_batch(sample_empresas, "empresas")
+    writer.close()
+    writer.close()
+    with pytest.raises(RuntimeError, match="closed"):
+        writer.write_batch(sample_empresas, "empresas")
+    with pytest.raises(RuntimeError, match="closed"):
+        writer.include_existing_table("empresas")
+    assert writer.write_manifest()["totals"]["rows"] == len(sample_empresas)
+
+
+@pytest.mark.parametrize("error", [OSError, KeyboardInterrupt])
+def test_failed_flush_cannot_be_published(
+    writer: ParquetWriter, sample_empresas: pl.DataFrame, error: type[BaseException]
+) -> None:
+    writer.write_batch(sample_empresas, "empresas")
+    with patch.object(Path, "replace", side_effect=error), pytest.raises(error):
+        writer.close()
+    with pytest.raises(RuntimeError, match="aborted"):
+        writer.close()
+    with pytest.raises(RuntimeError, match="aborted"):
+        writer.write_batch(sample_empresas, "empresas")
+    with pytest.raises(RuntimeError, match="aborted"):
+        writer.write_manifest()
+    assert not (writer.output_dir / "manifest.json").exists()
+
+
+def test_failed_batch_aborts_writer(writer: ParquetWriter, sample_empresas: pl.DataFrame) -> None:
+    writer.write_batch(sample_empresas, "empresas")
+    with pytest.raises(RuntimeError, match="Already writing"):
+        writer.include_existing_table("empresas")
+    with pytest.raises(ValueError, match="schema"):
+        writer.write_batch(pl.DataFrame({"other": [1]}), "empresas")
+    with pytest.raises(RuntimeError, match="aborted"):
+        writer.write_manifest()
+    assert not (writer.output_dir / "empresas.parquet").exists()
+
+
+def test_interrupted_batch_cannot_publish_earlier_rows(writer: ParquetWriter, sample_empresas: pl.DataFrame) -> None:
+    writer.write_batch(sample_empresas, "empresas")
+    with patch.object(pq.ParquetWriter, "write_table", side_effect=KeyboardInterrupt), pytest.raises(KeyboardInterrupt):
+        writer.write_batch(sample_empresas, "empresas")
+    with pytest.raises(RuntimeError, match="aborted"):
+        writer.close()
+    assert not (writer.output_dir / "empresas.parquet").exists()
+
+
+def test_failed_resume_cannot_publish_incomplete_manifest(output_dir: Path, sample_empresas: pl.DataFrame) -> None:
+    original = ParquetWriter(output_dir, source_month="2024-01")
+    original.write_batch(sample_empresas, "empresas")
+    original.close()
+    original.write_manifest(source_month="2024-01")
+    manifest = output_dir / "manifest.json"
+    previous = manifest.read_bytes()
+
+    resumed = ParquetWriter(output_dir, source_month="2024-02")
+    with pytest.raises(ValueError, match="cnpj.sourceMonth"):
+        resumed.include_existing_table("empresas")
+    with pytest.raises(RuntimeError, match="aborted"):
+        resumed.close()
+    with pytest.raises(RuntimeError, match="aborted"):
+        resumed.write_manifest(source_month="2024-02")
+    assert manifest.read_bytes() == previous
