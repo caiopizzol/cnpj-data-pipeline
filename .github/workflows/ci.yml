@@ -35,8 +35,11 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
-      - name: Lint
+      - name: Python guards
         run: sh scripts/lint.sh
+
+      - name: Lint
+        run: uv run --frozen ruff check .
 
       - name: Format check
         run: uv run --frozen ruff format --check .
