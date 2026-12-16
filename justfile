@@ -76,3 +76,9 @@ verify-mutations:
 
 verify-properties:
     sh scripts/with-postgres.sh uv run --frozen pytest tests/test_properties.py tests/test_architecture.py tests/integration/test_stateful_recovery.py --junitxml=.verification/properties.xml
+
+verify-image:
+    sh scripts/verify-image.sh
+
+verify-changed base="origin/main":
+    uv run --frozen python scripts/verify_changed.py "{{just_executable()}}" {{quote(base)}}

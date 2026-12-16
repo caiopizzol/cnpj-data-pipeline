@@ -1,0 +1,105 @@
+"""Choose executable checks from committed, staged, unstaged and new paths."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from xml.etree import ElementTree
+
+REPORTS = {
+    "check-fast": "fast.xml",
+    "verify": "check.xml",
+    "verify-image": "image.xml",
+}
+IMAGE_INPUTS = {
+    "Dockerfile",
+    ".dockerignore",
+    "Dockerfile.dockerignore",
+    "pyproject.toml",
+    "uv.lock",
+    "initial.sql",
+    "scripts/verify-image.sh",
+    "tests/test_docker_recovery.py",
+}
+
+
+def changed_paths(base: str) -> set[str] | None:
+    ancestor = subprocess.run(["git", "merge-base", "--", base, "HEAD"], capture_output=True, text=True)
+    if ancestor.returncode:
+        return None
+    diff = ["git", "diff", "--no-renames", "--name-only", "-z"]
+    paths: set[str] = set()
+    for command in (
+        [*diff, ancestor.stdout.strip(), "HEAD", "--"],
+        [*diff, "--cached", "HEAD", "--"],
+        diff,
+        ["git", "ls-files", "--others", "--exclude-standard", "-z"],
+    ):
+        paths.update(os.fsdecode(name) for name in subprocess.check_output(command).split(b"\0") if name)
+    return paths
+
+
+def recipes(paths: set[str] | None) -> list[str]:
+    if (
+        paths is None
+        or IMAGE_INPUTS.intersection(paths)
+        or any(path.endswith(".py") and "/" not in path for path in paths)
+    ):
+        return ["verify", "verify-image"]
+    for path in paths:
+        if path in {"scripts/check_python.py", "scripts/check_markdown.py", "markdown-limits.txt"}:
+            continue
+        if path.endswith((".md", ".mdx")):
+            continue
+        if path == "tests/test_data_quality_report.py":
+            return ["verify"]
+        if Path(path).parent == Path("tests") and Path(path).match("test_*.py") and Path(path).is_file():
+            continue
+        return ["verify"]
+    return ["check-fast"]
+
+
+def ran_tests(report: Path) -> bool:
+    try:
+        tree = ElementTree.parse(report)
+    except ElementTree.ParseError:
+        return False
+    return any(case.find("skipped") is None for case in tree.iter("testcase"))
+
+
+def main(just: str, base: str) -> int:
+    directory = Path(".verification")
+    directory.mkdir(exist_ok=True)
+    summary = directory / "changed.json"
+    summary.unlink(missing_ok=True)
+    paths = changed_paths(base)
+    commands = recipes(paths)
+    reports = [REPORTS[name] for name in commands]
+    for name in reports:
+        (directory / name).unlink(missing_ok=True)
+    sys.stderr.write(f"Against {base}, running {', '.join(commands)}\n")
+    env = os.environ.copy()
+    env.pop("PYTEST_ADDOPTS", None)
+    status = subprocess.run([just, *commands], env=env).returncode
+    written = [name for name in reports if (directory / name).is_file()]
+    if not status and (reports != written or not all(ran_tests(directory / name) for name in written)):
+        sys.stderr.write("Missing or invalid verification report, or no tests ran\n")
+        status = 1
+    summary.write_text(
+        json.dumps(
+            {
+                "base": base,
+                "changed": sorted(paths) if paths is not None else None,
+                "recipes": commands,
+                "reports": written,
+                "exit_code": status,
+            },
+            indent=2,
+        )
+    )
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main(*sys.argv[1:]))
