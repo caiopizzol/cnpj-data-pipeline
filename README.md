@@ -112,7 +112,7 @@ Para manter a base atualizada, configure um cron job ou outro scheduler para exe
 
 Agende `just run --ecf` separadamente. A ECF não usa `--month`. A carga exige os quatro grupos de arquivos (Real, Presumido, Arbitrado e Imunes/Isentas) antes de substituir dados. A retomada considera os nomes dos arquivos e os metadados disponíveis no WebDAV. Se a fonte mudar o conteúdo sem alterar esses dados, use `just run --ecf --force`.
 
-Após atualizar o cadastro ou a ECF, rode novamente a [receita de cruzamento](recipes/postgres/regimes_tributarios_detalhe.sql) no PostgreSQL. Ela requer [reference_domain_labels](recipes/postgres/reference_domain_labels.sql). O regime corresponde ao ano da declaração. Os dados cadastrais e do Simples refletem a carga mensal disponível.
+Após atualizar o cadastro ou a ECF, rode novamente a [receita de cruzamento](recipes/postgres/regimes_tributarios_detalhe.sql) no PostgreSQL. Ela requer [reference_domain_labels](recipes/postgres/reference_domain_labels.sql). O regime corresponde ao ano-calendário da ECF. Os dados cadastrais e do Simples refletem a carga mensal disponível.
 
 ## Configuração
 
@@ -244,9 +244,9 @@ Estes dados são **públicos e oficiais**, disponibilizados pela própria Receit
 | | |
 |---|---|
 | **Fonte** | [Portal de Dados Abertos — CNPJ](https://dados.gov.br/dados/conjuntos-dados/cadastro-nacional-da-pessoa-juridica---cnpj) |
-| **Repositório** | [Receita Federal — Nextcloud](https://arquivos.receitafederal.gov.br/index.php/s/YggdBLfdninEJX9) |
-| **Publicação da fonte** | Mensal, pela Receita Federal |
-| **Formato** | CSV (`;` separador, ISO-8859-1) |
+| **Repositórios** | [Cadastro](https://arquivos.receitafederal.gov.br/index.php/s/YggdBLfdninEJX9) e [Regimes Tributários (ECF)](https://arquivos.receitafederal.gov.br/index.php/s/MPPfFit7g7zdA8C) |
+| **Publicação do cadastro** | Mensal, pela Receita Federal |
+| **Formato** | Cadastro em ISO-8859-1 com `;`. [ECF](docs/data-schema.md#regimes_tributarios) em UTF-8 com `,` ou `\|` conforme o arquivo. |
 | **Base legal** | [Lei 12.527/2011](https://www.planalto.gov.br/ccivil_03/_ato2011-2014/2011/lei/l12527.htm) (Lei de Acesso à Informação), art. 8° |
 | **Regulamentação** | [Decreto 10.046/2019](https://www.planalto.gov.br/ccivil_03/_ato2019-2022/2019/decreto/D10046.htm) |
 | **Nota Técnica** | [RFB/COCAD n° 47/2024](https://www.gov.br/receitafederal/dados/nota_cocad_no_47_2024.pdf/) (alterada pela [NT 86/2024](https://www.gov.br/receitafederal/dados/nota-cocad-rfb-86-2024.pdf/)) |

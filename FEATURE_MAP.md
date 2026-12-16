@@ -35,7 +35,7 @@ from database import Database
 from processor import process_file
 
 db = Database(os.environ['DATABASE_URL'])
-db.ensure_schema()
+db.ensure_schema(include_ecf=True)
 for name in ('CNAECSV.csv', 'MOTICSV.csv', 'MUNICCSV.csv', 'NATJUCSV.csv',
              'PAISCSV.csv', 'QUALSCSV.csv', 'EMPRECSV.csv', 'ESTABELE.csv',
              'SOCIOCSV.csv', 'SIMPLESCSV.csv', 'REGIMETRIBUTARIOCSV.csv',
@@ -111,7 +111,7 @@ OUTPUT_FORMAT=postgres LOADING_STRATEGY=upsert uv run --frozen python main.py --
 ```
 
 Referências: `processed_files`, `--force` (`-f`). Código: [main.py](main.py), [database.py](database.py) `get_processed_files/clear_processed_files`.
-Mês completo não testado. Teste: [test_main.py](tests/test_main.py) `TestMain.test_force_clears_processed_files` verifica a limpeza com dependências simuladas; [test_database.py](tests/test_database.py) cobre o registro. `--force` só vale para PostgreSQL.
+Mês completo não testado. Teste: [test_main.py](tests/test_main.py) `TestMain.test_force_clears_processed_files` verifica a limpeza com dependências simuladas; [test_database.py](tests/test_database.py) cobre o registro. Na carga mensal, `--force` só vale para PostgreSQL. Com `--ecf`, também força a atualização do Parquet.
 
 ## Substituir tabelas na carga
 

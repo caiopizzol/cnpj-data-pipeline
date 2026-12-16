@@ -9,7 +9,7 @@ erDiagram
     EMPRESAS ||--o{ ESTABELECIMENTOS : possui
     EMPRESAS ||--o{ SOCIOS : tem
     EMPRESAS ||--o| DADOS_SIMPLES : "opta por"
-    EMPRESAS ||--o{ REGIMES_TRIBUTARIOS : "declara (ECF)"
+    EMPRESAS |o--o{ REGIMES_TRIBUTARIOS : "declara (ECF)"
 
     EMPRESAS }o--|| NATUREZAS_JURIDICAS : "tem tipo"
     EMPRESAS }o--|| QUALIFICACOES_SOCIOS : "responsável"
@@ -26,6 +26,8 @@ erDiagram
 > **Nota:** Dados históricos podem ter inconsistências legítimas (códigos de município antigos, CNAEs desativados, etc.). Evite forçar integridade referencial completa.
 
 ## Formato dos Arquivos
+
+A tabela abaixo descreve o cadastro mensal. Os [arquivos da ECF](#regimes_tributarios) usam dois formatos próprios.
 
 | Propriedade | Valor |
 |-------------|-------|

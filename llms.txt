@@ -81,7 +81,7 @@ LOADING_STRATEGY=replace
 
 ## Schema and source facts
 
-Receita Federal CNPJ files are ISO-8859-1, use Separador `;`, use `0 ou 00000000` for null dates, and update Mensal.
+Monthly cadastral files use ISO-8859-1, a semicolon delimiter and `0` or `00000000` for null dates. ECF files use UTF-8 with a header and either five comma-separated columns or twelve pipe-separated columns.
 
 Main tables: empresas, estabelecimentos, socios, dados_simples, regimes_tributarios (loaded separately via `--ecf`).
 
@@ -105,6 +105,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/estabelecimentos_cle
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/socios_quality_flags.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/socios_clean.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/socios_detalhe.sql
+# Run after loading both the monthly data and --ecf, with reference_domain_labels in place.
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/regimes_tributarios_detalhe.sql
 ```
 

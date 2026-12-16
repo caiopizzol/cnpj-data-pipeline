@@ -65,7 +65,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/empresas_busca_nome_
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/regimes_tributarios_detalhe.sql
 ```
 
-Rode novamente após cada carga mensal para atualizar. Quando uma receita depende de outra, isso aparece no cabeçalho do SQL.
+Rode novamente após cada carga mensal. Refaça também `regimes_tributarios_detalhe` após atualizar a ECF. Quando uma receita depende de outra, isso aparece no cabeçalho do SQL.
 
 ## Consumidores usando Parquet
 
