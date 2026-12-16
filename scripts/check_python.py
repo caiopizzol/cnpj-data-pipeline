@@ -85,7 +85,7 @@ def blocks(tree: ast.stmt) -> Iterator[tuple[ast.AST, list[ast.stmt]]]:
 
 
 def copied_output(scope: ast.AST, body: list[ast.stmt], inherited: dict[str, ast.expr]) -> Iterator[tuple[int, str]]:
-    values = inherited.copy()
+    values = inherited if isinstance(scope, (ast.With, ast.AsyncWith)) else inherited.copy()
     for name in shadowed_names(scope):
         values.pop(name, None)
     for node in body:

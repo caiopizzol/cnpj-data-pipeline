@@ -135,6 +135,30 @@ def test_allows_short_output_inputs_and_messages(source: str) -> None:
     assert not list(violations(source))
 
 
+@pytest.mark.parametrize("statement", ["with", "async with"])
+def test_context_manager_assignments_remain_visible(statement: str) -> None:
+    source = rf"""async def test_output():
+    {statement} context:
+        expected = "a\nb\nc\nd"
+    assert result == expected
+    expected = "one\ntwo\nthree\nfour"
+    {statement} context as file:
+        expected = file.read()
+    assert result == expected
+"""
+    assert [line for line, _ in violations(source)] == [4]
+
+
+@pytest.mark.parametrize("scope", ["def helper()", "async def helper()", "class Helper"])
+def test_context_manager_assignments_stay_in_their_scope(scope: str) -> None:
+    source = rf"""{scope}:
+    with context:
+        expected = "a\nb\nc\nd"
+assert result == expected
+"""
+    assert not list(violations(source))
+
+
 def test_reports_only_the_assertion_using_copied_output() -> None:
     source = r"""expected = "a\nb\nc\nd"
 match response:
