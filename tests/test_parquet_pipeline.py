@@ -255,6 +255,8 @@ def test_short_second_record_never_publishes_a_table(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     url, _, _ = source_server
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
     source_files["Empresas0.zip"]["0.EMPRECSV.csv"] += "00000006;Incomplete\n"
     monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--month", "2024-01"])
     output = tmp_path / "output"
