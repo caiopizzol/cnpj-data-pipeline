@@ -118,24 +118,34 @@ def comparisons(node: ast.AST, values: Bindings) -> Iterator[tuple[ast.expr, Bin
                     yield keyword.value, values
 
 
-def context_assignments(node: ast.AST) -> Iterator[ast.NamedExpr]:
+def apply_assignments(node: ast.AST, values: Bindings) -> None:
     if isinstance(node, ast.GeneratorExp):
-        yield from context_assignments(node.generators[0].iter)
+        apply_assignments(node.generators[0].iter, values)
+        return
+    if isinstance(node, (ast.ListComp, ast.SetComp, ast.DictComp)):
+        local = values.copy()
+        for generator in node.generators:
+            for name in shadowed_names(generator.target):
+                local.pop(name, None)
+            for condition in generator.ifs:
+                apply_assignments(condition, local)
+        parts = (node.key, node.value) if isinstance(node, ast.DictComp) else (node.elt,)
+        for part in parts:
+            apply_assignments(part, local)
+        values.update(local)
         return
     if isinstance(node, ast.Lambda):
-        yield from context_assignments(node.args)
+        apply_assignments(node.args, values)
         return
     for child in ast.iter_child_nodes(node):
-        yield from context_assignments(child)
+        apply_assignments(child, values)
     if isinstance(node, ast.NamedExpr):
-        yield node
+        values.update(assigned_text(node.target, node.value, values))
 
 
 def shadowed_names(node: ast.AST) -> Iterator[str]:
     match node:
-        case ast.If(test=condition):
-            for assignment in context_assignments(condition):
-                yield from shadowed_names(assignment.target)
+        case ast.If():
             return
         case ast.arg(arg=name) | ast.Name(id=name, ctx=ast.Store()):
             yield name
@@ -189,13 +199,35 @@ def shared_bindings(left: Bindings, right: Bindings) -> Bindings:
     return {name: left[name] for name in left.keys() & right.keys() if equivalent_bindings(left[name], right[name])}
 
 
+def condition_bindings(test: ast.expr, inherited: Bindings) -> tuple[Bindings, Bindings]:
+    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
+        positive, negative = condition_bindings(test.operand, inherited)
+        return negative, positive
+    if isinstance(test, ast.BoolOp):
+        positive, negative = condition_bindings(test.values[0], inherited)
+        for operand in test.values[1:]:
+            if isinstance(test.op, ast.And):
+                positive, failed = condition_bindings(operand, positive)
+                negative = shared_bindings(negative, failed)
+            else:
+                passed, negative = condition_bindings(operand, negative)
+                positive = shared_bindings(positive, passed)
+        return positive, negative
+    values = inherited.copy()
+    apply_assignments(test, values)
+    if isinstance(test, (ast.ListComp, ast.SetComp, ast.DictComp)):
+        return values, shared_bindings(inherited, values)
+    return values, values
+
+
 def check_branches(
     node: ast.If | ast.Try | ast.TryStar, values: Bindings, failures: dict[BindingKey, Bindings] | None
 ) -> Generator[tuple[int, str], None, Outcome]:
     paths: list[Outcome] = []
     if isinstance(node, ast.If):
-        for branch in (node.body, node.orelse):
-            paths.append((yield from check_block(node, branch, values, failures)))
+        positive, negative = condition_bindings(node.test, values)
+        paths.append((yield from check_block(node, node.body, positive, failures)))
+        paths.append((yield from check_block(node, node.orelse, negative, failures)))
     else:
         caught: dict[BindingKey, Bindings] = {}
         normal = yield from check_block(node, node.body, values, caught)
@@ -230,9 +262,7 @@ def check_block(
     if isinstance(scope, (ast.With, ast.AsyncWith)):
         values = inherited
         for item in scope.items:
-            for assignment in context_assignments(item.context_expr):
-                for name, text in assigned_text(assignment.target, assignment.value, values):
-                    values[name] = text
+            apply_assignments(item.context_expr, values)
             if item.optional_vars is not None:
                 for name in shadowed_names(item.optional_vars):
                     values.pop(name, None)

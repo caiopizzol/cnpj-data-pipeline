@@ -455,3 +455,59 @@ else:
 assert output == {prefix!r} + expected + {suffix!r}
 """
     assert bool(list(violations(source))) is flagged
+
+
+def test_condition_assignment_records_the_value_before_checking_the_branch() -> None:
+    source = r"""if expected := "a\nb\nc\nd":
+    assert result == expected
+assert result == expected
+if (expected := path.read_text()) is not None:
+    assert result == expected
+"""
+    assert [line for line, _ in violations(source)] == [2, 3]
+
+
+def test_condition_assignment_ignores_deferred_bodies_and_comprehension_targets() -> None:
+    source = r"""if (expected := "a\nb\nc\nd") and any(expected for expected in items):
+    assert result == expected
+if (expected := path.read_text()) and (lambda: (expected := "a\nb\nc\nd")):
+    assert result == expected
+if ((expected := "a\nb\nc\nd") for item in items):
+    assert result == expected
+"""
+    assert [line for line, _ in violations(source)] == [2]
+
+
+def test_short_circuit_assignment_is_definite_only_on_the_evaluated_path() -> None:
+    source = r"""expected = path.read_text()
+if enabled and (expected := "a\nb\nc\nd"):
+    assert result == expected
+else:
+    assert result == expected
+assert result == expected
+if enabled or (expected := "a\nb\nc\nd"):
+    assert result == expected
+"""
+    assert [line for line, _ in violations(source)] == [3]
+
+
+def test_negated_condition_reverses_the_short_circuit_paths() -> None:
+    source = r"""if not (enabled and (expected := "a\nb\nc\nd")):
+    pass
+else:
+    assert result == expected
+"""
+    assert [line for line, _ in violations(source)] == [4]
+
+
+def test_condition_assignment_reads_comprehension_targets_in_their_own_scope() -> None:
+    source = r"""item = "a\nb\nc\nd"
+if [(expected := item) for item in items if item]:
+    assert result == expected
+    assert result == item
+if {item: (expected := "1\n2\n3\n4") for item in items}:
+    assert result == expected
+else:
+    assert result == expected
+"""
+    assert [line for line, _ in violations(source)] == [4, 6]
