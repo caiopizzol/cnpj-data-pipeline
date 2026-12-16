@@ -39,7 +39,14 @@ def main(*, staged: bool = False) -> int:
             for line, message in violations(source):
                 sys.stderr.write(f"{path}:{line}: {message}\n")
                 failed = True
-        except (LookupError, OSError, SyntaxError, UnicodeError, tokenize.TokenError) as error:
+        except (
+            LookupError,
+            OSError,
+            subprocess.CalledProcessError,
+            SyntaxError,
+            UnicodeError,
+            tokenize.TokenError,
+        ) as error:
             sys.stderr.write(f"{path}: {error}\n")
             failed = True
     return int(failed)

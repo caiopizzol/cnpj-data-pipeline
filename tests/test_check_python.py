@@ -26,6 +26,15 @@ def test_guard_checks_staged_stub(repository: None, monkeypatch: pytest.MonkeyPa
     assert main(staged=True) == 0
 
 
+def test_failed_staged_read_does_not_stop_the_scan(capsys: pytest.CaptureFixture[str]) -> None:
+    failure = subprocess.CalledProcessError(128, ["git", "show", ":missing.py"])
+    with patch("subprocess.check_output", side_effect=[b"missing.py\0next.pyi\0", failure, b"# comment"]):
+        assert main(staged=True) == 1
+    errors = capsys.readouterr().err
+    assert "missing.py: " in errors
+    assert "next.pyi:1: Remove this comment" in errors
+
+
 def test_unreadable_files_do_not_stop_the_scan(repository: None, capsys: pytest.CaptureFixture[str]) -> None:
     Path("denied.py").touch()
     Path("other.py").touch()
