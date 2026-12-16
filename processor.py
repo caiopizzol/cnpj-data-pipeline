@@ -31,12 +31,11 @@ def _csv_separator(file_type: str) -> str:
 
 
 class LayoutDriftError(ValueError):
-    """Raised when a source CSV has a column count that doesn't match what
-    the pipeline expects for its file type."""
+    """Raised when the CSV width or ECF header differs from the expected schema."""
 
 
 def check_layout(utf8_file: Path, file_type: str) -> None:
-    """Verify the CSV's column count matches the expected schema.
+    """Verify the CSV's first record matches the expected layout.
 
     RFB cadastral CSVs are headerless and ECF CSVs carry a header row; in both
     cases Polars binds ``COLUMNS[file_type]`` by position. Validate ECF header names
