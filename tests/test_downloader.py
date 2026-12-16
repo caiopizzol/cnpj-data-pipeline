@@ -1570,7 +1570,9 @@ def test_webdav_response_requires_href(downloader: DownloadProbe, href: str, lis
 
 
 class TestDownloadSourceIntegrity:
-    @pytest.mark.parametrize("members", [{}, {"README.txt": "no source"}, {"CNAECSV/": ""}])
+    @pytest.mark.parametrize(
+        "members", [{}, {"README.txt": "no source"}, {"CNAECSV/": ""}, {"EMPRECSV.csv": "wrong table"}]
+    )
     def test_rejected_zip_is_redownloaded_after_source_is_repaired(
         self,
         downloader: DownloadProbe,
@@ -1586,7 +1588,7 @@ class TestDownloadSourceIntegrity:
         )
         monkeypatch.setattr(requests, "get", http)
 
-        with pytest.raises(ValueError, match="No recognized source files"):
+        with pytest.raises(ValueError, match="No recognized source files|Unexpected source file"):
             downloader.download_file("2024-03", "Cnaes.zip")
 
         result = downloader.download_file("2024-03", "Cnaes.zip")

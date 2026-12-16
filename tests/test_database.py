@@ -1,7 +1,9 @@
 """Tests for database module."""
 
+from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import MagicMock, patch
 
 import polars as pl
@@ -311,6 +313,28 @@ class TestBulkInsert:
         assert any("TRUNCATE" in c for c in calls)
         mock_member(mock_cur, "copy_expert").assert_called_once()
         mock_member(connected_db.mock_conn, "commit").assert_called_once()
+
+    def test_first_batches_for_distinct_tables_can_copy_concurrently(self, connected_db: DatabaseProbe) -> None:
+        other = DatabaseProbe(connected_db.database_url)
+        other.conn = MagicMock(spec_set=connection)
+        other.share_replacements(connected_db)
+        copying = Barrier(2, timeout=5)
+        batch = pl.DataFrame({"codigo": ["001"]})
+
+        def wait_for_other_table(*args: object) -> None:
+            copying.wait()
+
+        def copy_batch(db: DatabaseProbe, table: str) -> None:
+            cursor = db.mock_cursor()
+            mock_member(cursor, "copy_expert").side_effect = wait_for_other_table
+            db.bulk_insert(batch, table, ["codigo"])
+            assert statements(cursor).count(f"TRUNCATE TABLE {table}") == 1
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(copy_batch, connected_db, "cnaes")
+            second = pool.submit(copy_batch, other, "motivos")
+            first.result()
+            second.result()
 
     def test_does_not_truncate_target_on_second_batch(self, connected_db: DatabaseProbe) -> None:
         """The target table must only be truncated on the first batch.

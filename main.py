@@ -125,12 +125,15 @@ def pg_worker(
     cfg: PostgresOutput,
     pre_truncated: set[str] | None = None,
     tracking_directory: str | None = None,
+    replace_from: "Database | None" = None,
 ) -> None:
     """Worker: download, process, and load one file to PostgreSQL."""
     from database import Database
 
     state_directory = directory if tracking_directory is None else tracking_directory
     db = Database(cfg.database_url, pre_truncated=pre_truncated, retry_attempts=cfg.retry_attempts)
+    if replace_from is not None:
+        db.share_replacements(replace_from)
     try:
         paths = downloader.download_file(directory, zip_filename)
         load_postgres_archive(SourceArchive.from_paths(zip_filename, paths), state_directory, db, cfg)
@@ -373,17 +376,19 @@ def run_postgres(
             continue
 
         if workers > 1:
-            pre_truncated: set[str] = set()
-            if config.loading_strategy == "replace":
-                pre_truncated = {
-                    FILE_MAPPINGS[ft] for f in group_files if (ft := get_zip_file_type(f)) and ft in FILE_MAPPINGS
-                }
-                db.truncate_tables(pre_truncated - resumed_tables)
-
+            replace_from = db if config.loading_strategy == "replace" else None
             logger.info(f"Processing {len(group_files)} files with {workers} workers...")
             with ThreadPoolExecutor(max_workers=workers) as executor:
                 futures = {
-                    executor.submit(pg_worker, f, directory, downloader, config, pre_truncated, state_directory): f
+                    executor.submit(
+                        pg_worker,
+                        f,
+                        directory,
+                        downloader,
+                        config,
+                        tracking_directory=state_directory,
+                        replace_from=replace_from,
+                    ): f
                     for f in group_files
                 }
                 wait_for_workers(futures, "One or more workers failed, aborting to prevent data corruption")
