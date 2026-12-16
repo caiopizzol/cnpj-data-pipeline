@@ -106,35 +106,46 @@ def blocks(tree: ast.stmt) -> Iterator[tuple[ast.AST, list[ast.stmt]]]:
             return
 
 
-def copied_output(scope: ast.AST, body: list[ast.stmt], inherited: dict[str, str]) -> Iterator[tuple[int, str]]:
-    values = inherited if isinstance(scope, (ast.With, ast.AsyncWith)) else inherited.copy()
+def check_block(
+    scope: ast.AST, body: list[ast.stmt], inherited: dict[str, str], inherited_aliases: dict[str, str]
+) -> Iterator[tuple[int, str]]:
+    shared = isinstance(scope, (ast.With, ast.AsyncWith))
+    values = inherited if shared else inherited.copy()
+    aliases = inherited_aliases if shared else inherited_aliases.copy()
     for name in shadowed_names(scope):
         values.pop(name, None)
+        aliases.pop(name, None)
     for node in body:
+        yield from unchecked_calls(node, aliases)
         if isinstance(node, ast.Assign):
             text = written_text(node.value, values)
             for target in node.targets:
-                if isinstance(target, ast.Name):
-                    values[target.id] = text
+                for name in shadowed_names(target):
+                    aliases.pop(name, None)
+                    values[name] = text if isinstance(target, ast.Name) else ""
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
             values[node.target.id] = written_text(node.value, values)
+            aliases.pop(node.target.id, None)
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            for alias in node.names:
+                name = alias.asname or alias.name
+                values.pop(name, None)
+                aliases[name] = alias.name if isinstance(node, ast.Import) else f"{node.module}.{alias.name}"
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            aliases.pop(node.name, None)
+            values.pop(node.name, None)
         for operand, local in comparisons(node, values):
             if sum(bool(line.strip()) for line in written_text(operand, local).splitlines()) >= 4:
                 yield operand.lineno, "Record expected output to a file instead of writing four or more lines by hand."
         for child, block in blocks(node):
             method = isinstance(scope, ast.ClassDef) and isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
-            yield from copied_output(child, block, inherited if method else values)
+            yield from check_block(
+                child, block, inherited if method else values, inherited_aliases if method else aliases
+            )
 
 
-def unchecked_calls(tree: ast.Module) -> Iterator[tuple[int, str]]:
-    modules: set[str] = set()
-    functions = {"getattr", "eval"}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            modules.update(alias.asname or alias.name for alias in node.names if alias.name == "json")
-        elif isinstance(node, ast.ImportFrom) and node.module == "json":
-            functions.update(alias.asname or alias.name for alias in node.names if alias.name in {"load", "loads"})
-    for call in ast.walk(tree):
+def unchecked_calls(node: ast.stmt, aliases: dict[str, str]) -> Iterator[tuple[int, str]]:
+    for call, local in expressions(node, aliases):
         if not isinstance(call, ast.Call):
             continue
         target = call.func
@@ -143,9 +154,9 @@ def unchecked_calls(tree: ast.Module) -> Iterator[tuple[int, str]]:
         if not isinstance(target, ast.Call):
             continue
         match target.func:
-            case ast.Name(id=name) if name in functions:
+            case ast.Name(id=name) if local.get(name) in {"getattr", "eval", "json.load", "json.loads"}:
                 pass
-            case ast.Attribute(value=ast.Name(id=module), attr="load" | "loads") if module in modules:
+            case ast.Attribute(value=ast.Name(id=module), attr="load" | "loads") if local.get(module) == "json":
                 pass
             case _:
                 continue
@@ -161,8 +172,7 @@ def violations(source: str) -> Iterator[tuple[int, str]]:
         yield token.start[0], "Remove this comment or suppression."
 
     tree = ast.parse(source)
-    yield from unchecked_calls(tree)
-    yield from copied_output(tree, tree.body, {})
+    yield from check_block(tree, tree.body, {}, {"getattr": "getattr", "eval": "eval"})
 
 
 def main(*, staged: bool = False) -> int:

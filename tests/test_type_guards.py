@@ -36,6 +36,26 @@ def test_rejects_calls_on_unchecked_dynamic_results(source: str) -> None:
     assert list(violations(source))
 
 
+def test_json_imports_respect_function_scopes_and_local_bindings() -> None:
+    source = """import json as decoder
+from json import load as read
+def parse():
+    from json import loads as factory
+    factory(data)()
+    decoder.loads(data)()
+def run(factory, decoder, read):
+    factory()()
+    decoder.loads(data)()
+    read(file)()
+def other():
+    factory()()
+    read = typed_factory
+    read()()
+read(file)()
+"""
+    assert [line for line, _ in violations(source)] == [5, 6, 15]
+
+
 def test_allows_typed_factories_and_checked_members() -> None:
     assert not list(violations("factory()()"))
     assert not list(violations("member = getattr(handler, name, None)\nif callable(member): member()"))
