@@ -86,3 +86,39 @@ def test_reports_invalid_source_and_continues(repository: None, capsys: pytest.C
     errors = capsys.readouterr().err
     assert "broken.py:" in errors
     assert "other.py:1:" in errors
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        r'assert output == "a\nb\nc\nd"',
+        r'assert b"a\nb\nc\nd" != output',
+        r'assert "a\nb\n" + "c\nd" in output',
+        r'assert output == f"a\n{version}\nb\nc\nd"',
+        r'assert output == "\n".join(["a", "b", "c", "d"])',
+        r'assert "\n".join(("a", "b", "c", "d")) not in output',
+        r'self.assertEqual(output, "a\nb\nc\nd".strip())',
+        r'self.assertIn(member="a\nb\nc\nd", container=output)',
+        'expected = """one\ntwo\nthree\nfour"""\nassert result == expected',
+        'expected = """one\ntwo\nthree\nfour"""\nself.assertEqual(result, expected)',
+        'expected: str = """one\ntwo\nthree\nfour"""\nassert expected == result',
+    ],
+)
+def test_rejects_handwritten_output(source: str) -> None:
+    assert list(violations(source))
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        r'assert output == "one line"',
+        r'assert output == "one\n\ntwo\n  \nthree\n"',
+        r"assert output == recorded.read_text()",
+        r'assert process("a\nb\nc\nd") == "ok"',
+        r'assert output == actual, "a\nb\nc\nd"',
+        r'self.assertEqual(output, actual, "a\nb\nc\nd")',
+        'expected = """one\ntwo\nthree\nfour"""\nexpected = "ok"\nassert result == expected',
+    ],
+)
+def test_allows_short_output_inputs_and_messages(source: str) -> None:
+    assert not list(violations(source))
