@@ -43,6 +43,8 @@ class PostgresOutput(RunSettings):
         super().__post_init__()
         if not self.database_url.strip():
             raise ValueError("DATABASE_URL not set (required for postgres output)")
+        if self.retry_attempts < 1:
+            raise ValueError("RETRY_ATTEMPTS must be positive for postgres output")
         loading_strategy(self.loading_strategy)
 
 

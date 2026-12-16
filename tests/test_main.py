@@ -203,19 +203,37 @@ class TestMain:
         with pytest.raises(OSError, match="No locks available"), run_lock(cfg.temp_dir):
             pass
 
-    @patch("main.Downloader")
-    @patch("main.parse_args")
-    def test_missing_database_url_exits(
-        self, mock_args: MagicMock, mock_downloader_cls: MagicMock, cfg: Config
+    @pytest.mark.parametrize(
+        "setting,value",
+        [
+            ("DATABASE_URL", ""),
+            ("DATABASE_URL", "  "),
+            ("RETRY_ATTEMPTS", "0"),
+            ("RETRY_ATTEMPTS", "-1"),
+            ("PARQUET_OUTPUT_DIR", "  "),
+        ],
+    )
+    def test_invalid_destination_exits_before_loading(
+        self, setting: str, value: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """Missing DATABASE_URL should exit with code 1."""
-        mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg = replace(cfg, output_format="postgres", database_url="")
-
-        with pytest.raises(SystemExit) as exc_info:
-            main(cfg=cfg)
-
-        assert exc_info.value.code == 1
+        env = {
+            "TEMP_DIR": str(tmp_path),
+            "OUTPUT_FORMAT": "parquet" if setting == "PARQUET_OUTPUT_DIR" else "postgres",
+            "DATABASE_URL": "postgresql://test",
+            setting: value,
+        }
+        with (
+            patch.dict("os.environ", env, clear=True),
+            patch("sys.argv", ["cnpj-pipeline"]),
+            patch("main.Downloader", spec_set=True) as downloader,
+            patch("database.Database") as database,
+            pytest.raises(SystemExit) as error,
+        ):
+            main()
+        assert error.value.code == 1
+        assert setting in caplog.text
+        database.assert_not_called()
+        mock_member(mock_member(downloader, "return_value"), "get_latest_directory").assert_not_called()
 
     @patch("database.Database")
     @patch("main.Downloader")
