@@ -24,6 +24,7 @@ import threading
 import time
 import tomllib
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import TypedDict
 
@@ -86,6 +87,12 @@ class TableStats:
     file: str = ""
 
 
+class ExportState(StrEnum):
+    OPEN = "open"
+    CLOSED = "closed"
+    ABORTED = "aborted"
+
+
 class ParquetWriter:
     """Streams DataFrames to single Parquet files per table."""
 
@@ -99,7 +106,12 @@ class ParquetWriter:
         }
         self.stats: dict[str, TableStats] = {}
         self._writers: dict[str, pq.ParquetWriter] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._state = ExportState.OPEN
+
+    def _require(self, state: ExportState) -> None:
+        if self._state != state:
+            raise RuntimeError(f"Expected {state} writer, found {self._state}")
 
     def _get_writer(self, table_name: str, schema: pa.Schema) -> pq.ParquetWriter:
         """Get or create a ParquetWriter for a table."""
@@ -115,23 +127,32 @@ class ParquetWriter:
 
     def write_batch(self, df: pl.DataFrame, table_name: str) -> int:
         """Write a batch of data to Parquet. Thread-safe. Returns the number of rows written."""
-        arrow_table = df.to_arrow()
-        rows = len(df)
-
         with self._lock:
-            if table_name not in self.stats:
-                self.stats[table_name] = TableStats()
-
-            writer = self._get_writer(table_name, arrow_table.schema)
-            writer.write_table(arrow_table, row_group_size=ROW_GROUP_SIZE)
-            self.stats[table_name].rows += rows
-
-        return rows
+            self._require(ExportState.OPEN)
+            if table_name in self.stats and self.stats[table_name].file:
+                raise RuntimeError(f"Already finalized {table_name}")
+            try:
+                arrow_table = df.to_arrow()
+                writer = self._get_writer(table_name, arrow_table.schema)
+                writer.write_table(arrow_table, row_group_size=ROW_GROUP_SIZE)
+            except Exception:
+                self.abort()
+                raise
+            self.stats.setdefault(table_name, TableStats()).rows += len(df)
+            return len(df)
 
     def flush_table(self, table_name: str) -> Path | None:
         """Close the writer for a specific table. Returns the file path."""
-        if table_name not in self._writers:
-            return None
+        with self._lock:
+            if table_name not in self._writers:
+                return None
+            try:
+                return self._flush_table(table_name)
+            except Exception:
+                self.abort()
+                raise
+
+    def _flush_table(self, table_name: str) -> Path:
 
         self._writers[table_name].close()
         del self._writers[table_name]
@@ -188,6 +209,13 @@ class ParquetWriter:
 
     def include_existing_table(self, table_name: str) -> None:
         """Include a resumed table in the manifest, validating its Parquet footer."""
+        with self._lock:
+            self._require(ExportState.OPEN)
+            if table_name in self._writers:
+                raise RuntimeError(f"Already writing {table_name}")
+            self._include_existing_table(table_name)
+
+    def _include_existing_table(self, table_name: str) -> None:
         path = self.output_dir / f"{table_name}.parquet"
         with pq.ParquetFile(path) as existing:
             metadata = existing.metadata.metadata or {}
@@ -206,17 +234,25 @@ class ParquetWriter:
 
     def abort(self) -> None:
         """Release writers without publishing incomplete tables."""
-        for table_name, writer in self._writers.items():
-            try:
-                writer.close()
-            except Exception:
-                logger.exception("Failed to close partial output for %s", table_name)
-        self._writers.clear()
+        with self._lock:
+            if self._state == ExportState.OPEN:
+                self._state = ExportState.ABORTED
+            for table_name, writer in self._writers.items():
+                try:
+                    writer.close()
+                except Exception:
+                    logger.exception("Failed to close partial output for %s", table_name)
+            self._writers.clear()
 
-    def close(self):
-        """Close all open writers."""
-        for table_name in list(self._writers.keys()):
-            self.flush_table(table_name)
+    def close(self) -> None:
+        """Finish all tables before allowing manifest publication."""
+        with self._lock:
+            if self._state == ExportState.CLOSED:
+                return
+            self._require(ExportState.OPEN)
+            for table_name in list(self._writers):
+                self.flush_table(table_name)
+            self._state = ExportState.CLOSED
 
     def write_manifest(self, source_month: str | None = None, filename: str = "manifest.json") -> Manifest:
         """Write a manifest JSON file with export metadata.
@@ -230,6 +266,11 @@ class ParquetWriter:
                 use ``manifest.json``; ECF exports use an isolated filename so
                 they do not overwrite the monthly manifest.
         """
+        with self._lock:
+            self._require(ExportState.CLOSED)
+            return self._publish(source_month, filename)
+
+    def _publish(self, source_month: str | None, filename: str) -> Manifest:
         manifest: Manifest = {
             "exportedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "pipelineVersion": read_pipeline_version(),
