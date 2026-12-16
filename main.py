@@ -145,7 +145,11 @@ def parquet_worker(
     zip_filename: str, directory: str, downloader: Downloader, parquet: "ParquetWriter", cfg: ParquetOutput
 ) -> None:
     """Worker: download, process, and write one file to Parquet."""
-    write_parquet_archive(zip_filename, downloader.download_file(directory, zip_filename), parquet, cfg)
+    try:
+        write_parquet_archive(zip_filename, downloader.download_file(directory, zip_filename), parquet, cfg)
+    except Exception as exc:
+        logger.error("Error processing %s: %s", zip_filename, exc)
+        raise
 
 
 def write_parquet_archive(filename: str, paths: Iterable[Path], parquet: "ParquetWriter", cfg: ParquetOutput) -> None:

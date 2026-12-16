@@ -1788,11 +1788,29 @@ def test_worker_cannot_complete_a_zip_without_members(cfg: Config) -> None:
         mock_member(mock_member(database, "return_value"), "mark_processed").assert_not_called()
 
 
-def test_parquet_worker_rejects_an_empty_archive(cfg: Config, tmp_path: Path) -> None:
-    source = MagicMock(spec_set=Downloader)
-    mock_member(source, "download_file").return_value = []
-    output = replace(cfg, output_format="parquet").destination()
-    assert isinstance(output, ParquetOutput)
-    with pytest.raises(ValueError, match="No recognized source files"):
-        parquet_worker("Cnaes.zip", "2024-01", source, ParquetWriter(tmp_path), output)
-    assert not (tmp_path / "manifest.json").exists()
+@pytest.mark.parametrize("workers", [1, 2])
+@pytest.mark.parametrize("cached_zip", [False, True])
+def test_parquet_reports_empty_archive_without_publishing(
+    workers: int, cached_zip: bool, cfg: Config, caplog: pytest.LogCaptureFixture
+) -> None:
+    cfg = replace(cfg, output_format="parquet", process_workers=workers, keep_files=True)
+    archive = Path(cfg.temp_dir) / "2024-01.Cnaes.zip"
+    if cached_zip:
+        with zipfile.ZipFile(archive, "w") as source:
+            source.writestr("notes.txt", "No CSV here")
+    with (
+        patch("sys.argv", ["cnpj-pipeline"]),
+        patch.object(Downloader, "get_latest_directory", return_value="2024-01"),
+        patch.object(Downloader, "get_directory_files", return_value=["Cnaes.zip"]),
+        pytest.raises(SystemExit) as error,
+    ):
+        if cached_zip:
+            main(cfg)
+        else:
+            with patch.object(Downloader, "_download_and_extract", return_value=[]):
+                main(cfg)
+    assert error.value.code == 1
+    assert "No recognized source files" in caplog.text
+    assert "Cnaes.zip" in caplog.text
+    assert not archive.exists()
+    assert not (Path(cfg.parquet_output_dir) / "manifest.json").exists()
