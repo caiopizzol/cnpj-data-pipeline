@@ -14,7 +14,6 @@ temp
 parquet
 .env
 .env.*
-CHANGELOG.md
 .prqrc.json
 
 .hypothesis

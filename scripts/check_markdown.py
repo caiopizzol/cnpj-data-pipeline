@@ -9,6 +9,7 @@ import msgspec
 
 class Package(msgspec.Struct, rename="kebab"):
     changelog_path: str | None = None
+    skip_changelog: bool = False
 
 
 class ReleaseConfig(msgspec.Struct, rename="kebab"):
@@ -24,6 +25,7 @@ def changelogs() -> set[Path]:
     return {
         Path(directory) / (package.changelog_path or config.changelog_path)
         for directory, package in config.packages.items()
+        if not package.skip_changelog
     }
 
 

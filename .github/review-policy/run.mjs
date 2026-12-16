@@ -20,7 +20,7 @@ async function verifiedRelease() {
   }`;
   const response = await github('graphql', '-f', `query=${query}`, '-f', `owner=${owner}`,
     '-f', `name=${name}`, '-f', `sha=${pr.head.sha}`);
-  return signedReleaseCommit(response.data.repository.object) && releaseDiff(pr, repo);
+  return signedReleaseCommit(response.data.repository.object) && releaseDiff(pr);
 }
 
 if (await verifiedRelease()) {

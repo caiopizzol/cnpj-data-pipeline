@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 
 const manifest = '.release-please-manifest.json';
-const paths = [manifest, 'CHANGELOG.md', 'pyproject.toml', 'uv.lock'];
+const paths = [manifest, 'pyproject.toml', 'uv.lock'];
 const bot = 'github-actions[bot]';
 
 export function isReleasePR(pr, repo) {
@@ -23,7 +23,7 @@ function bumped(before, after) {
   return [`${major + 1}.0.0`, `${major}.${minor + 1}.0`, `${major}.${minor}.${patch + 1}`].includes(after);
 }
 
-export function releaseDiff(pr, repo, cwd = '.') {
+export function releaseDiff(pr, cwd = '.') {
   const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8' });
   const head = pr.head.sha;
   const base = git('merge-base', pr.base.sha, head).trim();
@@ -47,13 +47,5 @@ export function releaseDiff(pr, repo, cwd = '.') {
     const expected = original.replace(project + before + '"\n', project + after + '"\n');
     if (expected === original || read(head, path) !== expected) return false;
   }
-
-  const previous = read(base, 'CHANGELOG.md');
-  const updated = read(head, 'CHANGELOG.md');
-  const header = '# CHANGELOG\n\n<!-- version list -->\n\n';
-  const heading = `## [${after}](https://github.com/${repo}/compare/v${before}...v${after}) `;
-  const history = previous.slice(header.length);
-  return previous.startsWith(header) && history.startsWith(`## [${before}]`) &&
-    updated.startsWith(header + heading) && updated.endsWith('\n\n' + history) &&
-    !/^ {0,3}##(?:[ \t]|$)/m.test(updated.slice(header.length + heading.length, -history.length));
+  return true;
 }
