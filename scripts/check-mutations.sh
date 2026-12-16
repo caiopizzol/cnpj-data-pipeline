@@ -7,9 +7,9 @@ report=.verification/mutations.tsv
 target=scripts.data_quality_report.x_cnpj_expected_dv__mutmut_
 uv run --frozen mutmut run --max-children 2 "$target*"
 uv run --frozen mutmut results --all true > .verification/results.txt
-awk -v target="$target" '
+awk -F ':[[:space:]]*' -v target="$target" '
+    { sub(/^[[:space:]]+/, "", $1) }
     index($1, target) == 1 {
-        sub(/:$/, "", $1)
         print $1 "\t" $2
         total++
         if ($2 != "killed") failed++
