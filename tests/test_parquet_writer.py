@@ -270,9 +270,9 @@ class TestZstdCompression:
 
 
 def test_abort_releases_other_writers_after_close_failure(writer: ParquetWriter) -> None:
-    failed = MagicMock()
+    failed = MagicMock(spec_set=pq.ParquetWriter)
     mock_member(failed, "close").side_effect = OSError("disk full")
-    other = MagicMock()
+    other = MagicMock(spec_set=pq.ParquetWriter)
     with patch("parquet_writer.pq.ParquetWriter", side_effect=[failed, other]):
         writer.write_batch(pl.DataFrame({"codigo": ["01"]}), "cnaes")
         writer.write_batch(pl.DataFrame({"codigo": ["02"]}), "motivos")

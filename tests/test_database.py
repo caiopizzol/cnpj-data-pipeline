@@ -7,6 +7,8 @@ from unittest.mock import MagicMock, patch
 import polars as pl
 import psycopg2
 import pytest
+from psycopg2.extensions import connection
+from psycopg2.extensions import cursor as pg_cursor
 
 from database import ECF_SCHEMA_SQL, Database
 from tests.mocks import mock_member
@@ -32,7 +34,7 @@ class DatabaseProbe(Database):
         return self.conn
 
     def mock_cursor(self) -> MagicMock:
-        cursor = MagicMock()
+        cursor = MagicMock(spec_set=pg_cursor)
         context = MagicMock()
         context.__enter__ = MagicMock(return_value=cursor)
         mock_member(self.mock_conn, "cursor").return_value = context
@@ -52,7 +54,7 @@ def db():
 @pytest.fixture
 def connected_db(db: DatabaseProbe):
     """Create a Database instance with a mocked connection."""
-    db.conn = MagicMock()
+    db.conn = MagicMock(spec_set=connection)
     return db
 
 
@@ -61,7 +63,7 @@ class TestConnect:
 
     @patch("database.psycopg2.connect")
     def test_connects_successfully(self, mock_connect: MagicMock, db: DatabaseProbe) -> None:
-        mock_conn = MagicMock()
+        mock_conn = MagicMock(spec_set=connection)
         mock_connect.return_value = mock_conn
 
         assert db.connect() is mock_conn
@@ -94,7 +96,7 @@ class TestConnect:
 
     @patch("database.psycopg2.connect")
     def test_noop_when_already_connected(self, mock_connect: MagicMock, db: DatabaseProbe) -> None:
-        db.conn = MagicMock()
+        db.conn = MagicMock(spec_set=connection)
 
         db.connect()
 
@@ -105,7 +107,7 @@ class TestConnect:
     def test_retries_on_operational_error(
         self, mock_connect: MagicMock, mock_sleep: MagicMock, db: DatabaseProbe
     ) -> None:
-        mock_conn = MagicMock()
+        mock_conn = MagicMock(spec_set=connection)
         mock_connect.side_effect = [
             psycopg2.OperationalError("fail"),
             psycopg2.OperationalError("fail"),
@@ -346,7 +348,7 @@ class TestGetPrimaryKeys:
     """Test primary key lookup with caching."""
 
     def test_queries_and_caches(self, connected_db: DatabaseProbe) -> None:
-        mock_cur = MagicMock()
+        mock_cur = MagicMock(spec_set=pg_cursor)
         mock_member(mock_cur, "fetchall").return_value = [("cnpj_basico",), ("cnpj_ordem",)]
 
         result1 = connected_db.get_primary_keys(mock_cur, "estabelecimentos")
@@ -362,7 +364,7 @@ class TestCopyToTemp:
 
     def test_strips_null_bytes(self, connected_db: DatabaseProbe) -> None:
         df = pl.DataFrame({"col": ["hello\x00world"]})
-        mock_cur = MagicMock()
+        mock_cur = MagicMock(spec_set=pg_cursor)
 
         connected_db.copy_dataframe(mock_cur, df, "temp_table", ["col"])
 
@@ -379,7 +381,7 @@ class TestUpsertFromTemp:
     """Test SQL generation for upsert."""
 
     def test_generates_update_clause(self, connected_db: DatabaseProbe) -> None:
-        mock_cur = MagicMock()
+        mock_cur = MagicMock(spec_set=pg_cursor)
 
         connected_db.upsert_from_temp(mock_cur, "temp_tbl", "cnaes", ["codigo", "descricao"], ["codigo"])
 
@@ -389,7 +391,7 @@ class TestUpsertFromTemp:
         assert "data_atualizacao = CURRENT_TIMESTAMP" in sql
 
     def test_do_nothing_when_all_columns_are_pks(self, connected_db: DatabaseProbe) -> None:
-        mock_cur = MagicMock()
+        mock_cur = MagicMock(spec_set=pg_cursor)
 
         connected_db.upsert_from_temp(mock_cur, "temp_tbl", "test", ["id"], ["id"])
 
@@ -496,3 +498,9 @@ def test_rejects_invalid_filename_rows(connected_db: DatabaseProbe, row: tuple[o
     mock_member(connected_db.mock_cursor(), "fetchall").return_value = [row]
     with pytest.raises(ValueError, match="single text column"):
         connected_db.get_processed_files("2024-01")
+
+
+def test_mock_member_rejects_missing_method(connected_db: DatabaseProbe) -> None:
+    for conn in (connected_db.mock_conn, MagicMock()):
+        with pytest.raises(AssertionError, match="absent"):
+            mock_member(conn, "cursro")

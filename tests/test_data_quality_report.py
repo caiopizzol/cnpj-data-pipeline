@@ -4,6 +4,8 @@ import argparse
 from unittest.mock import MagicMock, Mock
 
 import pytest
+from psycopg2.extensions import connection
+from psycopg2.extensions import cursor as pg_cursor
 
 from scripts import data_quality_report as report_module
 from scripts.data_quality_report import cnpj_expected_dv, format_report, sample_pct
@@ -128,7 +130,7 @@ def test_cli_report_scope_matches_measurement_sampling(
 ) -> None:
     """The printed scope distinguishes check-digit sampling from full-table measurements."""
     monkeypatch.setenv("DATABASE_URL", "postgresql://unused/test")
-    conn = Mock()
+    conn = Mock(spec_set=connection)
     monkeypatch.setattr(report_module.psycopg2, "connect", Mock(return_value=conn))
     measurements = _base_measurements({"available": False, "rows": []})
     measure_digits = Mock(return_value=measurements["cnpj_check_digits"])
@@ -160,8 +162,8 @@ def test_cli_report_scope_matches_measurement_sampling(
     [(None, "Count query returned no row"), ((), "Expected an integer"), (("42",), "Expected an integer")],
 )
 def test_invalid_count_query_result_fails(row: tuple[object, ...] | None, message: str) -> None:
-    conn = MagicMock()
-    cursor = MagicMock()
+    conn = MagicMock(spec_set=connection)
+    cursor = MagicMock(spec_set=pg_cursor)
     mock_member(cursor, "fetchone").return_value = row
     context = MagicMock()
     context.__enter__ = MagicMock(return_value=cursor)
@@ -171,8 +173,8 @@ def test_invalid_count_query_result_fails(row: tuple[object, ...] | None, messag
 
 
 def test_check_digits_distinguishes_invalid_text_and_wrong_column_types() -> None:
-    conn = MagicMock()
-    cursor = MagicMock()
+    conn = MagicMock(spec_set=connection)
+    cursor = MagicMock(spec_set=pg_cursor)
     context = MagicMock()
     context.__enter__ = MagicMock(return_value=cursor)
     mock_member(conn, "cursor").return_value = context

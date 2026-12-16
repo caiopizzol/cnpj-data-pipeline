@@ -211,7 +211,7 @@ class TestGetAvailableDirectories:
     def test_raises_on_http_error(self, downloader: DownloadProbe) -> None:
         """Test that HTTP errors (404, 500) are propagated."""
         with patch("requests.request") as mock_req:
-            mock_req.return_value = MagicMock()
+            mock_req.return_value = MagicMock(spec=requests.Response)
             mock_member(
                 mock_member(mock_req, "return_value"), "raise_for_status"
             ).side_effect = requests.exceptions.HTTPError("404")
@@ -258,7 +258,7 @@ class TestGetDirectoryFiles:
     def test_raises_on_http_error(self, downloader: DownloadProbe) -> None:
         """Test that HTTP errors are propagated."""
         with patch("requests.request") as mock_req:
-            mock_req.return_value = MagicMock()
+            mock_req.return_value = MagicMock(spec=requests.Response)
             mock_member(
                 mock_member(mock_req, "return_value"), "raise_for_status"
             ).side_effect = requests.exceptions.HTTPError("404")
@@ -271,7 +271,7 @@ class TestDownloadAndExtract:
     """Test download and ZIP extraction functionality."""
 
     def test_rejects_decoded_text_before_writing_to_partial(self, downloader: DownloadProbe, tmp_path: Path) -> None:
-        response = MagicMock(headers={"content-length": "3"}, status_code=200)
+        response = MagicMock(spec=requests.Response, headers={"content-length": "3"}, status_code=200)
         mock_member(response, "iter_content").return_value = ["abc"]
         with (
             patch("requests.get", return_value=response),
