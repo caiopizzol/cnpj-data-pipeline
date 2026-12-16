@@ -2132,3 +2132,23 @@ class TestEcfRootDownload:
             dl_new.download_file("", "entidades-lucro-real.zip")
         assert saw_existing_partial == [False]
         assert not part_version.exists()
+
+
+def test_ecf_rejects_unrecognized_csv_even_with_known_member(config: Config, tmp_path: Path) -> None:
+    payload = _create_test_zip(tmp_path, {"Lucro Real 2024.csv": "old", "new-format-2025.CSV": "new"})
+    with (
+        patch("requests.get", return_value=_ScriptedResponse([payload], {"Content-Length": str(len(payload))})),
+        pytest.raises(ValueError, match="new-format-2025.CSV"),
+    ):
+        Downloader(config).download_file("", "entidades-lucro-real.zip")
+
+
+@pytest.mark.parametrize(
+    "directory,partial", [("", "Empresas0.zip.2026-12.part"), ("2026-12", "entidades-lucro-real.zip.root.part")]
+)
+def test_other_dataset_keeps_its_partial(config: Config, tmp_path: Path, directory: str, partial: str) -> None:
+    path = tmp_path / partial
+    path.write_bytes(b"resume")
+    with patch.object(Downloader, "_download_and_extract", return_value=[]):
+        Downloader(config).download_file(directory, "Cnaes.zip")
+    assert path.read_bytes() == b"resume"

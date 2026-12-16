@@ -3,6 +3,8 @@
 import io
 import logging
 import time
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
 import polars as pl
@@ -113,22 +115,41 @@ class Database:
             conn.rollback()
             raise
 
-    def prepare_ecf_release(self, prefix: str, directory: str) -> None:
-        """Only the active ECF release can resume writes to the shared table."""
-        conn = self.connect()
-        with conn.cursor() as cur:
-            # Older installations can have markers for multiple releases. If
-            # any differ, even the requested version's markers may be stale.
+    @contextmanager
+    def ecf_snapshot(self, prefix: str, directory: str, files: list[str], *, replace: bool) -> Generator[None]:
+        """Publish all filings and their completion markers in one transaction."""
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute("CREATE TEMP TABLE ecf_stage (LIKE regimes_tributarios INCLUDING DEFAULTS) ON COMMIT DROP")
+            yield
+
+            # A correction can change the primary key. Remove obsolete keys even
+            # in the default mode, keeping the previous snapshot readable until commit.
+            if replace:
+                cur.execute("TRUNCATE TABLE regimes_tributarios")
+            else:
+                cur.execute("LOCK TABLE regimes_tributarios IN SHARE ROW EXCLUSIVE MODE")
+                cur.execute("DELETE FROM regimes_tributarios")
+
+            # DISTINCT collapses exact copies across archives. Different counts
+            # for one key violate the target PK and roll back the entire release.
             cur.execute(
-                """DELETE FROM processed_files
-                   WHERE (directory = %s OR directory LIKE %s)
-                     AND EXISTS (
-                         SELECT 1 FROM processed_files
-                         WHERE (directory = %s OR directory LIKE %s) AND directory <> %s
-                     )""",
-                (prefix, prefix + "@%", prefix, prefix + "@%", directory),
+                """INSERT INTO regimes_tributarios
+                       (ano, cnpj, cnpj_basico, cnpj_da_scp, forma_de_tributacao, quantidade_de_escrituracoes)
+                   SELECT DISTINCT ano, cnpj, cnpj_basico, cnpj_da_scp, forma_de_tributacao, quantidade_de_escrituracoes
+                   FROM ecf_stage"""
             )
-        conn.commit()
+            cur.execute(
+                "DELETE FROM processed_files WHERE directory = %s OR directory LIKE %s",
+                (prefix, prefix + "@%"),
+            )
+            cur.executemany(
+                "INSERT INTO processed_files (directory, filename) VALUES (%s, %s)",
+                [(directory, filename) for filename in files],
+            )
+
+    def stage_ecf_batch(self, df: pl.DataFrame, columns: list[str]) -> None:
+        with self.connect().cursor() as cur:
+            self._copy_dataframe(cur, df, "ecf_stage", columns)
 
     def get_processed_files(self, directory: str) -> set[str]:
         """Get all processed filenames for a directory."""

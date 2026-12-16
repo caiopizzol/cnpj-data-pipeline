@@ -350,14 +350,14 @@ class Downloader:
                     if info.is_dir():
                         continue
                     member = info.filename
+                    member_path = Path(member)
+                    is_ecf_member = get_file_type(member_path.name) == "REGIMETRIBUTARIOCSV"
+                    if is_ecf and member_path.suffix.lower() == ".csv" and not is_ecf_member:
+                        raise ValueError(f"Unrecognized ECF CSV in {filename}: {member}")
+                    if is_ecf != is_ecf_member:
+                        continue
                     member_upper = member.upper()
-                    is_cnpj_file = any(pattern in member_upper for pattern in CNPJ_FILE_PATTERNS)
-
-                    if is_cnpj_file:
-                        member_path = Path(member)
-                        is_ecf_member = get_file_type(member_path.name) == "REGIMETRIBUTARIOCSV"
-                        if is_ecf_member != is_ecf:
-                            continue
+                    if is_ecf or any(pattern in member_upper for pattern in CNPJ_FILE_PATTERNS):
                         extract_path = self.temp_path / member_path
                         if (
                             member_path.is_absolute()
@@ -400,6 +400,8 @@ class Downloader:
         # Only touch downloader-owned resume files ({name}.zip.{slug}.part):
         # TEMP_DIR may be shared, and unrelated *.part files are not ours to delete.
         for part_file in self.temp_path.glob("*.zip.*.part"):
+            if part_file.name.endswith(".root.part") != (directory == ""):
+                continue
             if not part_file.name.endswith(suffix):
                 logger.info(f"Removing stale partial from another source directory: {part_file.name}")
                 part_file.unlink(missing_ok=True)

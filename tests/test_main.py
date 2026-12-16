@@ -1403,23 +1403,14 @@ class TestEcfMode:
         mock_downloader.get_directory_file_metadata.assert_called_once_with("")
         mock_downloader.get_latest_directory.assert_not_called()
         mock_db.ensure_schema.assert_called_once_with(include_ecf=True)
-        mock_db.clear_processed_files.assert_called_once_with(expected_tracking)
-        mock_db.mark_processed.assert_called_once_with(expected_tracking, "entidades-lucro-real.zip")
+        mock_db.clear_processed_files.assert_not_called()
+        mock_db.ecf_snapshot.assert_called_once_with(
+            "regimes-tributarios", expected_tracking, ["entidades-lucro-real.zip"], replace=strategy == "replace"
+        )
         assert "Skipping unsupported source files: renuncia-irpj-csll.zip" in caplog.text
-
-        if workers == 1:
-            mock_downloader.download_archives.assert_called_once_with("", ["entidades-lucro-real.zip"])
-        else:
-            mock_downloader.download_file.assert_called_once_with("", "entidades-lucro-real.zip")
-            if strategy == "replace":
-                mock_db.truncate_tables.assert_called_once_with({"regimes_tributarios"})
-
-        if strategy == "replace":
-            mock_db.bulk_insert.assert_called_once()
-            assert mock_db.bulk_insert.call_args.args[1] == "regimes_tributarios"
-        else:
-            mock_db.bulk_upsert.assert_called_once()
-            assert mock_db.bulk_upsert.call_args.args[1] == "regimes_tributarios"
+        mock_downloader.download_archives.assert_called_once_with("", ["entidades-lucro-real.zip"])
+        mock_db.stage_ecf_batch.assert_called_once()
+        assert mock_db.stage_ecf_batch.call_args.args[0]["cnpj_basico"].to_list() == ["00000049"]
 
     def test_ecf_exits_when_no_ecf_archives_are_found(self, cfg: Config) -> None:
         cfg.output_format = "parquet"
@@ -1627,7 +1618,9 @@ class TestEcfMode:
 
             main(cfg=cfg)
 
-        mock_db.mark_processed.assert_called_once_with(dir_v2, "entidades-lucro-real.zip")
+        mock_db.ecf_snapshot.assert_called_once_with(
+            "regimes-tributarios", dir_v2, ["entidades-lucro-real.zip"], replace=False
+        )
 
 
 @pytest.mark.parametrize("output_format", ["postgres", "parquet"])

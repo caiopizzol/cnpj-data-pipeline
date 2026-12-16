@@ -171,7 +171,7 @@ def process_file(
                 encoding="utf8",
                 infer_schema_length=0,
                 null_values=[""],
-                ignore_errors=True,
+                ignore_errors=not has_header,
                 low_memory=False,
                 batch_size=batch_size,
             )
@@ -208,23 +208,20 @@ def _process_detailed_ecf_file(
     table_name = FILE_MAPPINGS[file_type]
     output_columns = _output_columns(file_type)
 
-    try:
-        # quote_char=None because pipe-delimited razao_social values contain
-        # unescaped/unbalanced double quotes in published RFB files.
-        df = pl.read_csv(
-            utf8_file,
-            separator="|",
-            has_header=True,
-            new_columns=ECF_DETAILED_COLUMNS,
-            quote_char=None,
-            encoding="utf8",
-            infer_schema_length=0,
-            null_values=[""],
-            ignore_errors=True,
-            low_memory=False,
-        )
-    except pl.exceptions.NoDataError:
-        return
+    # quote_char=None because pipe-delimited razao_social values contain
+    # unescaped/unbalanced double quotes in published RFB files.
+    df = pl.read_csv(
+        utf8_file,
+        separator="|",
+        has_header=True,
+        new_columns=ECF_DETAILED_COLUMNS,
+        quote_char=None,
+        encoding="utf8",
+        infer_schema_length=0,
+        null_values=[""],
+        ignore_errors=False,
+        low_memory=False,
+    )
 
     if df.is_empty():
         return
@@ -321,6 +318,8 @@ def _transform_regime_tributario(df: pl.DataFrame) -> pl.DataFrame:
     if "cnpj" in df.columns:
         cleaned_cnpj = pl.col("cnpj").str.strip_chars().str.replace_all(r"[./-]", "").str.to_uppercase()
         df = df.with_columns(cleaned_cnpj.alias("cnpj"))
+        if not df["cnpj"].str.contains(r"^[0-9A-Z]{12}[0-9]{2}$").fill_null(False).all():
+            raise ValueError("Invalid ECF CNPJ: cannot derive company root")
         df = df.with_columns(pl.col("cnpj").str.slice(0, 8).alias("cnpj_basico"))
 
     if "cnpj_da_scp" in df.columns:
