@@ -307,14 +307,16 @@ def run_ecf_postgres(files: list[str], directory: str, downloader: Downloader, d
             if not config.keep_files:
                 path.unlink(missing_ok=True)
 
-    with db.ecf_snapshot(ECF_DIRECTORY, directory, files, replace=config.loading_strategy == "replace"):
-        with closing(downloader.download_archives("", files)) as archives:
-            with ThreadPoolExecutor(max_workers=config.process_workers) as executor:
-                staged = {executor.submit(stage_archive, paths): name for paths, name in archives}
-                for future in staged:
-                    future.result()
-                if sorted(staged.values()) != sorted(files):
-                    raise ValueError("Incomplete ECF download")
+    with (
+        db.ecf_snapshot(ECF_DIRECTORY, directory, files, replace=config.loading_strategy == "replace"),
+        closing(downloader.download_archives("", files)) as archives,
+        ThreadPoolExecutor(max_workers=config.process_workers) as executor,
+    ):
+        staged = {executor.submit(stage_archive, paths): name for paths, name in archives}
+        for future in staged:
+            future.result()
+        if sorted(staged.values()) != sorted(files):
+            raise ValueError("Incomplete ECF download")
 
 
 def run_postgres(
