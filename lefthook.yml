@@ -5,6 +5,8 @@ pre-push:
 
 pre-commit:
   commands:
+    markdown:
+      run: sh scripts/check-markdown.sh
     guards:
       run: uv run --frozen python scripts/check_python.py --staged
     typecheck:

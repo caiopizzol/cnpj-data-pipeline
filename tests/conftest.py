@@ -1,8 +1,10 @@
 """Tiny local source shared by end-to-end pipeline tests."""
 
+import subprocess
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import BytesIO
+from pathlib import Path
 from threading import Event, Thread
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -65,3 +67,12 @@ def source_server(source_files: dict[str, dict[str, str]]) -> Iterator[tuple[str
         finally:
             server.shutdown()
             thread.join(timeout=5)
+
+
+@pytest.fixture
+def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    for name in subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True).splitlines():
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init", "-q"], check=True)
+    return tmp_path
