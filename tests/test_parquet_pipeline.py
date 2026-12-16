@@ -168,7 +168,11 @@ def test_retry_runs_failed_post_file_command_without_reloading_table(
 
 @pytest.mark.parametrize("workers", [1, 2])
 def test_new_shard_refreshes_only_its_table(
-    source_server: tuple[str, Event, list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workers: int
+    source_server: tuple[str, Event, list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    workers: int,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     from unittest.mock import patch
 
@@ -230,8 +234,14 @@ def test_new_shard_refreshes_only_its_table(
         [],
         ["unknown.zip"],
     ):
+        caplog.clear()
         with patch("main.Downloader.get_directory_files", return_value=listing), pytest.raises(SystemExit) as error:
             main(cfg)
         assert error.value.code == 1
+        if listing in (["Cnaes.zip", "Empresas0.zip"], ["Cnaes.zip"]):
+            assert "empresas.parquet" in caplog.text
+            assert "fresh output directory" in caplog.text
+            if "Empresas0.zip" in listing:
+                assert "missing archives: Empresas1.zip" in caplog.text
         assert downloads == []
         assert (path.read_bytes(), manifest.read_bytes()) == previous

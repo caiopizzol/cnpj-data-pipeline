@@ -268,7 +268,10 @@ def run_parquet(
     if not is_ecf:
         for kind, table in FILE_MAPPINGS.items():
             if kind != ECF_FILE_TYPE and table not in sources and (output_dir / f"{table}.parquet").exists():
-                raise ValueError(f"Incomplete listing: no archives for {table}.parquet")
+                raise ValueError(
+                    f"Incomplete listing: no archives for {table}.parquet. "
+                    "Retry when the listing is complete. If the source changed, use a fresh output directory."
+                )
 
     for table, archives in sources.items():
         if not is_ecf:

@@ -247,7 +247,11 @@ class ParquetWriter:
                     if key.startswith(ARCHIVE_PREFIX.encode())
                 }
                 if missing := stored.keys() - expected_sources.keys():
-                    raise ValueError(f"Incomplete listing for {path.name}, missing archives: {sorted(missing)}")
+                    names = ", ".join(sorted(key.removeprefix(ARCHIVE_PREFIX) for key in missing))
+                    raise ValueError(
+                        f"Incomplete listing for {path.name}, missing archives: {names}. "
+                        "Retry when the listing is complete. If the source changed, use a fresh output directory."
+                    )
                 if stored != expected_sources:
                     return False
             self.stats[table_name] = TableStats(
