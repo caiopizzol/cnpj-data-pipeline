@@ -34,7 +34,7 @@ addopts = "-v --tb=short"
 [tool.coverage.run]
 branch = true
 source = ["."]
-omit = ["tests/*", ".venv/*"]
+omit = ["tests/*", ".venv/*", ".verification/mutants/*"]
 
 [tool.coverage.report]
 fail_under = 94
