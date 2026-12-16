@@ -56,15 +56,7 @@ def test_shebang_and_literal_hashes() -> None:
     assert list(violations("#!/usr/bin/env python3  # noqa"))
 
 
-@pytest.fixture
-def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True).splitlines():
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.chdir(tmp_path)
-    subprocess.run(["git", "init", "-q"], check=True)
-
-
-def test_scans_tracked_and_new_python_files(repository: None, capsys: pytest.CaptureFixture[str]) -> None:
+def test_scans_tracked_and_new_python_files(repository: Path, capsys: pytest.CaptureFixture[str]) -> None:
     Path("tracked.py").write_text("x = 1\n# comment")
     subprocess.run(["git", "add", "tracked.py"], check=True)
     Path("new file.pyi").write_text("# comment")
@@ -79,7 +71,7 @@ def test_scans_tracked_and_new_python_files(repository: None, capsys: pytest.Cap
     assert main() == 0
 
 
-def test_reports_invalid_source_and_continues(repository: None, capsys: pytest.CaptureFixture[str]) -> None:
+def test_reports_invalid_source_and_continues(repository: Path, capsys: pytest.CaptureFixture[str]) -> None:
     Path("broken.py").write_text("values = (\n")
     Path("other.py").write_text("# note")
     assert main() == 1
