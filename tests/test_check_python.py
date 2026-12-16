@@ -125,6 +125,8 @@ def test_rejects_handwritten_output(source: str) -> None:
         r'assert process("a\nb\nc\nd") == "ok"',
         r'assert output == actual, "a\nb\nc\nd"',
         r'self.assertEqual(output, actual, "a\nb\nc\nd")',
+        r'self.assertEqual(output, actual, msg="a\nb\nc\nd")',
+        r'logger.info("a\nb\nc\nd")',
         'expected = """one\ntwo\nthree\nfour"""\nexpected = "ok"\nassert result == expected',
         'expected = "ok"\nif case:\n    expected = "a\\nb\\nc\\nd"\nelse:\n    assert result == expected',
         'expected = "a\\nb\\nc\\nd"\ndef test_output(expected):\n    assert result == expected',
@@ -179,7 +181,9 @@ def test_reports_only_the_assertion_using_copied_output() -> None:
 match response:
     case {"text": expected}:
         assert result == expected
+    case {"key": key, **expected}:
+        assert result == expected
     case _:
         assert result == expected
 """
-    assert [line for line, _ in violations(source)] == [6]
+    assert [line for line, _ in violations(source)] == [8]

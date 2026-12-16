@@ -68,7 +68,7 @@ def test_basedpyright_requires_a_guard_for_optional_members(tmp_path: Path, call
         f"def invoke(handler: object, name: str) -> None:\n    member = getattr(handler, name, None)\n    {call}\n"
     )
     result = subprocess.run(
-        [sys.executable, "-m", "basedpyright", "--warnings", str(source)],
+        [sys.executable, "-m", "basedpyright", "--warnings", "--project", "basedpyrightconfig.json", str(source)],
         cwd=Path(__file__).resolve().parents[1],
         capture_output=True,
         text=True,
