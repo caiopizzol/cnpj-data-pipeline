@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: review-policy-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+  group: review-policy-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 jobs:

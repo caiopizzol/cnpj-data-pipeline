@@ -3,8 +3,16 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 const pullfrog = 1768019;
 
-export function github(path) {
-  return JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8' }));
+export async function github(...args) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return JSON.parse(execFileSync('gh', ['api', ...args], { encoding: 'utf8', timeout: 30_000 }));
+    } catch (error) {
+      if (attempt >= 3) throw error;
+      console.warn('GitHub API read failed, retrying.');
+      await delay(2_000 * attempt);
+    }
+  }
 }
 
 export function verdict(runs, sha) {
@@ -23,7 +31,7 @@ export async function requireApproval(repo, sha) {
   const path = `repos/${repo}/commits/${sha}/check-runs?check_name=pullfrog-approval&app_id=${pullfrog}&filter=latest`;
   console.log(`Waiting for Pullfrog to review ${sha}`);
   for (let attempt = 0; attempt < 60; attempt++) {
-    const { check_runs } = github(path);
+    const { check_runs } = await github(path);
     if (verdict(check_runs, sha) === 'approved') {
       console.log('Pullfrog approved this commit.');
       return;
