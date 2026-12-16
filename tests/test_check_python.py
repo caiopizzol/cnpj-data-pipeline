@@ -668,3 +668,15 @@ def test_result():
         assert result == expected
 """
     assert [line for line, _ in violations(source)] == [len(source.splitlines())]
+
+
+@pytest.mark.parametrize(("branch", "depth", "width"), [("finally", 5, 5), ("except ValueError", 3, 12)])
+def test_nested_handlers_and_cleanup_share_the_scan_limit(branch: str, depth: int, width: int) -> None:
+    source = "assert result == expected\n"
+    for level in range(depth):
+        body = "".join(f'    value_{level} = "{i}"\n    run(value_{level})\n' for i in range(width))
+        source = f"try:\n{body}{branch}:\n" + indent(source, "    ")
+    source = r'expected = "a\nb\nc\nd"' + "\n" + source
+    with patch("scripts.check_python.check_block", wraps=check_block) as scan:
+        assert [line for line, _ in violations(source)] == [len(source.splitlines())]
+    assert scan.call_count <= 1 + 2 * depth * MAX_STATES_PER_EXIT

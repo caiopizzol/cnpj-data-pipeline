@@ -8,6 +8,7 @@ from enum import Enum, auto
 from functools import cache, reduce
 from io import BytesIO, StringIO
 from pathlib import Path
+from typing import NamedTuple
 
 OUTPUT_LINE_LIMIT = 4
 MAX_STATES_PER_EXIT = 64
@@ -222,17 +223,25 @@ def scope_reads(tree: ast.AST) -> Callable[[], set[str]]:
     return read_names
 
 
-def bounded_exits(paths: Exits, read_names: Callable[[], set[str]]) -> Exits:
-    if len(paths) <= MAX_STATES_PER_EXIT:
+class Scan(NamedTuple):
+    read_names: Callable[[], set[str]]
+    limit: int = MAX_STATES_PER_EXIT
+
+    def divide(self, count: int) -> "Scan":
+        return Scan(self.read_names, max(1, self.limit // count))
+
+
+def bounded_exits(paths: Exits, scan: Scan) -> Exits:
+    if len(paths) <= scan.limit:
         return paths
-    used = read_names()
+    used = scan.read_names()
     groups: dict[Exit, dict[BindingKey, Bindings]] = {}
     for (reason, _), bindings in paths.items():
         state = {name: value for name, value in bindings.items() if name in used}
         groups.setdefault(reason, {})[frozenset(state.items())] = state
     bounded: Exits = {}
     for reason, states in groups.items():
-        if len(states) > MAX_STATES_PER_EXIT:
+        if len(states) > scan.limit:
             common = reduce(shared_bindings, states.values())
             bounded[reason, frozenset(common.items())] = common
         else:
@@ -284,17 +293,17 @@ def catches_exceptions(node: ast.With | ast.AsyncWith) -> bool:
 def check_branches(
     node: ast.If | ast.Try | ast.TryStar | ast.With | ast.AsyncWith,
     values: Bindings,
-    read_names: Callable[[], set[str]],
+    scan: Scan,
     exits: Exits | None,
 ) -> Generator[tuple[int, str], None, Bindings | None]:
     if isinstance(node, ast.If):
         positive, negative = condition_bindings(node.test, values)
-        passed = yield from check_block(node, node.body, positive, read_names, exits)
-        failed = yield from check_block(node, node.orelse, negative, read_names, exits)
+        passed = yield from check_block(node, node.body, positive, scan, exits)
+        failed = yield from check_block(node, node.orelse, negative, scan, exits)
         return merge_paths([passed, failed])
 
     pending: Exits = {}
-    normal = yield from check_block(node, node.body, values, read_names, pending)
+    normal = yield from check_block(node, node.body, values, scan, pending)
     if isinstance(node, (ast.With, ast.AsyncWith)):
         paths = [normal]
         suppress = catches_exceptions(node)
@@ -305,16 +314,18 @@ def check_branches(
                 exits[key] = bindings
         return merge_paths(paths)
 
-    pending = bounded_exits(pending, read_names)
+    pending = bounded_exits(pending, scan)
     caught = [bindings for (reason, _), bindings in pending.items() if reason is Exit.RAISE]
     if any(handler.type is None for handler in node.handlers):
         pending = {key: bindings for key, bindings in pending.items() if key[0] is not Exit.RAISE}
     if normal is not None and node.orelse:
-        normal = yield from check_block(node, node.orelse, normal, read_names, pending)
+        normal = yield from check_block(node, node.orelse, normal, scan, pending)
     paths = [normal]
+    incoming_states = caught or [values]
+    handler_scan = scan.divide(len(incoming_states))
     for handler in node.handlers:
-        for incoming in caught or [values]:
-            paths.append((yield from check_block(handler, handler.body, incoming, read_names, pending)))
+        for incoming in incoming_states:
+            paths.append((yield from check_block(handler, handler.body, incoming, handler_scan, pending)))
     if not node.finalbody:
         if exits is not None:
             exits.update(pending)
@@ -325,9 +336,14 @@ def check_branches(
     for path in paths:
         if path is not None:
             pending[Exit.NORMAL, frozenset(path.items())] = path
-    for (reason, key), bindings in bounded_exits(pending, read_names).items():
+    pending = bounded_exits(pending, scan)
+    if scan.limit == 1 and len(pending) > 1:
+        common = reduce(shared_bindings, pending.values())
+        pending = {(reason, frozenset(common.items())): common for reason, _ in pending}
+    cleanup_scan = scan.divide(len({key for _, key in pending}))
+    for (reason, key), bindings in pending.items():
         if key not in cleanup:
-            cleanup[key] = yield from check_block(node, node.finalbody, bindings, read_names, exits)
+            cleanup[key] = yield from check_block(node, node.finalbody, bindings, cleanup_scan, exits)
         final = cleanup[key]
         if reason is Exit.NORMAL:
             continuing.append(final)
@@ -340,7 +356,7 @@ def check_block(
     scope: ast.AST,
     body: list[ast.stmt],
     inherited: Bindings,
-    read_names: Callable[[], set[str]],
+    scan: Scan,
     exits: Exits | None = None,
 ) -> Generator[tuple[int, str], None, Bindings | None]:
     values = inherited.copy()
@@ -387,7 +403,7 @@ def check_block(
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             values.pop(node.name, None)
         elif isinstance(node, (ast.If, ast.Try, ast.TryStar, ast.With, ast.AsyncWith)):
-            outcome = yield from check_branches(node, values, read_names, exits)
+            outcome = yield from check_branches(node, values, scan, exits)
             if outcome is None:
                 return None
             values = outcome
@@ -397,15 +413,17 @@ def check_block(
         for child, block in blocks(node):
             method = isinstance(scope, ast.ClassDef) and isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
             if isinstance(child, ast.match_case):
-                yield from check_block(child, block, values, read_names, exits)
+                yield from check_block(child, block, values, scan, exits)
             elif exits is not None and isinstance(child, (ast.While, ast.For, ast.AsyncFor)):
                 nested: Exits = {}
-                yield from check_block(child, block, values, read_names, nested)
+                yield from check_block(child, block, values, scan, nested)
                 exits.update((key, bindings) for key, bindings in nested.items() if key[0] is not Exit.LOOP)
             elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                yield from check_block(child, block, inherited if method else values, scope_reads(child))
+                yield from check_block(
+                    child, block, inherited if method else values, Scan(scope_reads(child), scan.limit)
+                )
             else:
-                yield from check_block(child, block, values, read_names)
+                yield from check_block(child, block, values, scan)
     return values
 
 
@@ -441,7 +459,7 @@ def violations(source: str) -> Iterator[tuple[int, str]]:
     tree = ast.parse(source)
 
     builtins: Bindings = {"getattr": Dynamic.FUNCTION, "eval": Dynamic.FUNCTION}
-    yield from dict.fromkeys(check_block(tree, tree.body, builtins, scope_reads(tree)))
+    yield from dict.fromkeys(check_block(tree, tree.body, builtins, Scan(scope_reads(tree))))
 
 
 def main(*, staged: bool = False) -> int:
