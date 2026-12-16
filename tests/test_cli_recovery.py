@@ -2,6 +2,7 @@
 
 import os
 import subprocess
+import sys
 from pathlib import Path
 from threading import Event
 
@@ -16,18 +17,24 @@ def test_installed_cli_recovers_then_skips_complete_tables(
     tmp_path: Path, source_server: tuple[str, Event, list[str]]
 ) -> None:
     url, failure, downloads = source_server
-    dist, site = tmp_path / "dist", tmp_path / "site"
+    dist, venv = tmp_path / "dist", tmp_path / "venv"
     subprocess.run(["uv", "build", "--wheel", "--out-dir", str(dist)], check=True)
     wheel = next(dist.glob("*.whl"))
-    subprocess.run(["uv", "pip", "install", "--no-deps", "--target", str(site), str(wheel)], check=True)
+    subprocess.run(
+        ["uv", "sync", "--frozen", "--no-dev", "--no-install-project", "--python", sys.executable],
+        env={**os.environ, "UV_PROJECT_ENVIRONMENT": str(venv)},
+        check=True,
+    )
+    subprocess.run(["uv", "pip", "install", "--python", venv / "bin/python", "--no-deps", wheel], check=True)
 
     def run(output: Path, status: int = 0) -> None:
         result = subprocess.run(
-            [site / "bin" / "cnpj-pipeline", "--month", "2024-01"],
+            [venv / "bin/cnpj-pipeline", "--month", "2024-01"],
             cwd=tmp_path,
             env={
                 "PATH": os.environ["PATH"],
-                "PYTHONPATH": str(site),
+                "TMPDIR": str(tmp_path),
+                "POLARS_MAX_THREADS": "2",
                 "PYTHON_DOTENV_DISABLED": "1",
                 "BASE_URL": url,
                 "SHARE_TOKEN": "test",
@@ -64,5 +71,8 @@ def test_installed_cli_recovers_then_skips_complete_tables(
     downloads.clear()
     run(retry)
     assert downloads == []
+    skipped = msgspec.json.decode((retry / "manifest.json").read_bytes(), type=Manifest)
+    assert skipped["tables"] == manifest["tables"]
+    assert skipped["totals"] == manifest["totals"]
     for table in ("cnaes.parquet", "empresas.parquet"):
         assert_frame_equal(pl.read_parquet(clean / table), pl.read_parquet(retry / table))
