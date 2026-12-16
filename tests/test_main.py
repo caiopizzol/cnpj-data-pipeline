@@ -62,6 +62,19 @@ class TestGetFilePriority:
         """Unknown file types should sort after all known types."""
         assert get_file_priority("UNKNOWN.csv") == 999
         assert get_file_priority("UNKNOWN.csv") > get_file_priority("SIMPLESCSV.D51213")
+        assert get_file_priority("UNKNOWN.csv") > get_file_priority("entidades-lucro-real.zip")
+
+    def test_ecf_files_sort_after_empresas(self) -> None:
+        """ECF ZIP and CSV files should rank after empresas."""
+        empresas = get_file_priority("EMPRECSV.D51213")
+        for filename in (
+            "entidades-imunes-e-isentas.zip",
+            "entidades-lucro-arbitrado.zip",
+            "entidades-lucro-presumido.zip",
+            "entidades-lucro-real.zip",
+            "Lucro Real.csv",
+        ):
+            assert empresas < get_file_priority(filename)
 
 
 class TestGroupFilesByDependency:
@@ -95,6 +108,19 @@ class TestGroupFilesByDependency:
         groups = group_files_by_dependency(files)
         assert len(groups[0]) == 1
         assert all(len(g) == 0 for g in groups[1:])
+
+    def test_groups_ecf_files_in_dependent_group(self) -> None:
+        """ECF ZIP archives should be placed in dependency group 2."""
+        files = [
+            "entidades-imunes-e-isentas.zip",
+            "entidades-lucro-arbitrado.zip",
+            "entidades-lucro-presumido.zip",
+            "entidades-lucro-real.zip",
+        ]
+        groups = group_files_by_dependency(files)
+        assert groups[0] == []
+        assert groups[1] == []
+        assert groups[2] == files
 
 
 class TestParseArgs:
@@ -1269,3 +1295,23 @@ def test_failed_load_waits_for_in_flight_downloads_before_releasing_the_lock(cfg
         main(cfg)
 
     assert finished == ["Empresas1.zip"], "main returned while a download was still running"
+
+
+@pytest.mark.parametrize("output_format", ["postgres", "parquet"])
+def test_monthly_run_excludes_ecf_before_replace_and_export(cfg: Config, output_format: str) -> None:
+    cfg.output_format = output_format
+    cfg.loading_strategy = "replace"
+    cfg.process_workers = 2
+    with (
+        patch("sys.argv", ["cnpj-pipeline"]),
+        patch("main.Downloader") as downloader,
+        patch("database.Database") as database,
+        patch("main.run_postgres") as postgres,
+        patch("main.run_parquet") as parquet,
+    ):
+        downloader.return_value.get_latest_directory.return_value = "2026-12"
+        downloader.return_value.get_directory_files.return_value = ["Empresas0.zip", "entidades-lucro-real.zip"]
+        database.return_value.get_processed_files.return_value = set()
+        main(cfg)
+        runner = postgres if output_format == "postgres" else parquet
+        assert runner.call_args.args[0] == ["Empresas0.zip"]
