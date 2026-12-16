@@ -199,3 +199,40 @@ match response:
         assert result == expected
 """
     assert [line for line, _ in violations(source)] == [8]
+
+
+def test_unpacking_records_text_before_rebinding_names() -> None:
+    source = r"""short, expected = "ok", "a\nb\nc\nd"
+assert output == expected
+short, expected = expected, short
+assert output == expected
+assert output == short
+[expected, (label, nested)] = [short, ("ok", short)]
+assert output == nested
+assert output == label
+expected, nested = recorded()
+assert output == expected
+assert output == nested
+"""
+    assert [line for line, _ in violations(source)] == [2, 5, 7]
+
+
+def test_starred_unpacking_tracks_fixed_positions_only() -> None:
+    source = r"""first, *rest, last = "a\nb\nc\nd", "x", "y", "w\nx\ny\nz"
+assert output == first
+assert output == last
+assert output == rest
+first, last = (*recorded(), "ok")
+assert output == first
+"""
+    assert [line for line, _ in violations(source)] == [2, 3]
+
+
+def test_mismatched_unpacking_does_not_crash_or_invent_a_binding() -> None:
+    source = r"""try:
+    expected, other = ("a\nb\nc\nd",)
+    assert output == expected
+except ValueError:
+    pass
+"""
+    assert not list(violations(source))

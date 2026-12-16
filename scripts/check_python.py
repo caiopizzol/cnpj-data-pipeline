@@ -32,6 +32,28 @@ def written_text(node: ast.expr, values: dict[str, str]) -> str:
             return ""
 
 
+def assigned_text(target: ast.expr, value: ast.expr, values: dict[str, str]) -> Iterator[tuple[str, str]]:
+    if isinstance(target, ast.Name):
+        yield target.id, written_text(value, values)
+        return
+    if isinstance(target, (ast.Tuple, ast.List)) and isinstance(value, (ast.Tuple, ast.List)):
+        targets, items = target.elts, value.elts
+        star = next((i for i, part in enumerate(targets) if isinstance(part, ast.Starred)), None)
+        extra = len(items) - len(targets)
+        fits = extra == 0 if star is None else extra >= -1
+        if fits and not any(isinstance(item, ast.Starred) for item in items):
+            for index, part in enumerate(targets):
+                if index == star:
+                    for name in shadowed_names(part):
+                        yield name, ""
+                else:
+                    offset = extra if star is not None and index > star else 0
+                    yield from assigned_text(part, items[index + offset], values)
+            return
+    for name in shadowed_names(target):
+        yield name, ""
+
+
 def expressions(node: ast.AST, values: dict[str, str]) -> Iterator[tuple[ast.expr, dict[str, str]]]:
     if isinstance(node, (ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp)):
         local = values.copy()
@@ -132,19 +154,21 @@ def check_block(
     for node in body:
         yield from unchecked_calls(node, aliases)
         if isinstance(node, ast.Assign):
-            text = written_text(node.value, values)
-            for target in node.targets:
-                for name in shadowed_names(target):
-                    aliases.pop(name, None)
-                    values[name] = text if isinstance(target, ast.Name) else ""
+            assigned = dict(pair for target in node.targets for pair in assigned_text(target, node.value, values))
+            values.update(assigned)
+            for name in assigned:
+                aliases.pop(name, None)
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
             values[node.target.id] = written_text(node.value, values)
             aliases.pop(node.target.id, None)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             for alias in node.names:
-                name = alias.asname or alias.name
+                name = alias.asname or alias.name.partition(".")[0]
                 values.pop(name, None)
-                aliases[name] = alias.name if isinstance(node, ast.Import) else f"{node.module}.{alias.name}"
+                if isinstance(node, ast.Import):
+                    aliases[name] = alias.name if alias.asname else name
+                else:
+                    aliases[name] = f"{node.module}.{alias.name}"
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             aliases.pop(node.name, None)
             values.pop(node.name, None)

@@ -114,3 +114,15 @@ def test_basedpyright_requires_a_guard_for_optional_members(tmp_path: Path, call
     assert result.returncode == exit_code, result.stdout + result.stderr
     if exit_code:
         assert "reportOptionalCall" in result.stdout
+
+
+def test_dotted_import_binds_only_the_imported_name() -> None:
+    source = """import json.decoder as decoder
+decoder.loads(data)()
+json.loads(data)()
+import json.decoder
+json.loads(data)()
+import other.json as json
+json.loads(data)()
+"""
+    assert [line for line, _ in violations(source)] == [5]
