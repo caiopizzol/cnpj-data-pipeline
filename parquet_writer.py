@@ -162,6 +162,8 @@ class ParquetWriter:
                 writer.add_key_value_metadata(self.provenance)
                 for year in years:
                     batch = source.filter(pl.col("ano") == year).unique(maintain_order=True).collect()
+                    if any(batch.null_count().row(0)):
+                        raise ValueError(f"Missing required ECF value in {year}")
                     if batch.select(keys).is_duplicated().any():
                         raise ValueError(f"Conflicting ECF records for the same key in {year}")
                     writer.write_table(batch.to_arrow(), row_group_size=ROW_GROUP_SIZE)
