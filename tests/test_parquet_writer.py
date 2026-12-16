@@ -421,3 +421,15 @@ def test_ecf_missing_year_cannot_replace_published_table(tmp_path: Path) -> None
     with pytest.raises(ValueError, match="Missing ECF tax year"):
         writer.close()
     assert path.read_bytes() == b"previous"
+
+
+@pytest.mark.parametrize("year", [True, 2024.5])
+def test_invalid_ecf_year_type_preserves_published_table(tmp_path: Path, year: bool | float) -> None:
+    table = "regimes_tributarios"
+    path = tmp_path / f"{table}.parquet"
+    path.write_bytes(b"previous")
+    writer = ParquetWriter(tmp_path, source_month="regimes-tributarios@new")
+    writer.write_batch(pl.DataFrame({"ano": [year]}), table)
+    with pytest.raises(ValueError, match="text or integer ECF tax year"):
+        writer.close()
+    assert path.read_bytes() == b"previous"

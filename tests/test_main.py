@@ -1309,8 +1309,8 @@ class TestEcfMode:
         assert args.month is None
         assert args.list is False
 
-    @patch("database.Database")
-    @patch("main.Downloader")
+    @patch("database.Database", spec_set=True)
+    @patch("main.Downloader", spec_set=True)
     @patch("main.parse_args")
     def test_ecf_and_month_combination_exits(
         self, mock_args: MagicMock, mock_downloader_cls: MagicMock, mock_db_cls: MagicMock, cfg: Config
@@ -1324,7 +1324,7 @@ class TestEcfMode:
         mock_downloader_cls.assert_not_called()
         mock_db_cls.assert_not_called()
 
-    @patch("main.Downloader")
+    @patch("main.Downloader", spec_set=True)
     @patch("main.parse_args")
     def test_ecf_list_mode_prints_only_ecf_zips_without_touching_database(
         self,
@@ -1334,20 +1334,20 @@ class TestEcfMode:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         mock_args.return_value = MagicMock(list=True, month=None, force=False, ecf=True)
-        mock_downloader = MagicMock()
-        mock_downloader.get_directory_files.return_value = [
+        mock_downloader = MagicMock(spec_set=Downloader)
+        mock_member(mock_downloader, "get_directory_files").return_value = [
             "entidades-lucro-real.zip",
             "entidades-imunes-e-isentas.zip",
             "outro-arquivo.zip",
         ]
         mock_downloader_cls.return_value = mock_downloader
 
-        with patch("database.Database") as mock_db_cls:
+        with patch("database.Database", spec_set=True) as mock_db_cls:
             main(cfg=cfg)
             mock_db_cls.assert_not_called()
 
         mock_downloader_cls.assert_called_once_with(cfg, share_token=cfg.ecf_share_token)
-        mock_downloader.get_directory_files.assert_called_once_with("")
+        mock_member(mock_downloader, "get_directory_files").assert_called_once_with("")
         output = capsys.readouterr().out
         assert "Available ECF files:" in output
         assert "entidades-imunes-e-isentas.zip" in output
@@ -1379,52 +1379,58 @@ class TestEcfMode:
         with (
             patch("main.ECF_ZIP_PREFIXES", ("ENTIDADES-LUCRO-REAL",)),
             patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=True, ecf=True)),
-            patch("main.Downloader") as mock_downloader_cls,
-            patch("database.Database") as mock_db_cls,
+            patch("main.Downloader", spec_set=True) as mock_downloader_cls,
+            patch("database.Database", spec_set=True) as mock_db_cls,
         ):
-            mock_downloader = mock_downloader_cls.return_value
+            mock_downloader = mock_member(mock_downloader_cls, "return_value")
             remote_files = [
                 RemoteFile(name="entidades-lucro-real.zip", etag='"etag-lr-1"'),
                 RemoteFile(name="renuncia-irpj-csll.zip", etag='"etag-other"'),
             ]
-            mock_downloader.get_directory_file_metadata.return_value = remote_files
-            mock_downloader.download_file.return_value = [csv_path]
-            mock_downloader.download_archives.return_value = downloads([([csv_path], "entidades-lucro-real.zip")])
+            mock_member(mock_downloader, "get_directory_file_metadata").return_value = remote_files
+            mock_member(mock_downloader, "download_file").return_value = [csv_path]
+            mock_member(mock_downloader, "download_archives").return_value = downloads(
+                [([csv_path], "entidades-lucro-real.zip")]
+            )
 
-            mock_db = mock_db_cls.return_value
-            mock_db.get_processed_files.return_value = set()
+            mock_db = mock_member(mock_db_cls, "return_value")
+            mock_member(mock_db, "get_processed_files").return_value = set()
 
             main(cfg=cfg)
 
         expected_tracking = ecf_tracking_directory([remote_files[0]])
         assert expected_tracking.startswith("regimes-tributarios@")
         mock_downloader_cls.assert_called_once_with(cfg, share_token=cfg.ecf_share_token, force_download=True)
-        mock_downloader.get_directory_file_metadata.assert_called_once_with("")
-        mock_downloader.get_latest_directory.assert_not_called()
-        mock_db.ensure_schema.assert_called_once_with(include_ecf=True)
-        mock_db.clear_processed_files.assert_not_called()
-        mock_db.ecf_snapshot.assert_called_once_with(
+        mock_member(mock_downloader, "get_directory_file_metadata").assert_called_once_with("")
+        mock_member(mock_downloader, "get_latest_directory").assert_not_called()
+        mock_member(mock_db, "ensure_schema").assert_called_once_with(include_ecf=True)
+        mock_member(mock_db, "clear_processed_files").assert_not_called()
+        mock_member(mock_db, "ecf_snapshot").assert_called_once_with(
             "regimes-tributarios", expected_tracking, ["entidades-lucro-real.zip"], replace=strategy == "replace"
         )
         assert "Skipping unsupported source files: renuncia-irpj-csll.zip" in caplog.text
-        mock_downloader.download_archives.assert_called_once_with("", ["entidades-lucro-real.zip"])
-        mock_db.stage_ecf_batch.assert_called_once()
-        assert mock_db.stage_ecf_batch.call_args.args[0]["cnpj_basico"].to_list() == ["00000049"]
+        mock_member(mock_downloader, "download_archives").assert_called_once_with("", ["entidades-lucro-real.zip"])
+        mock_member(mock_db, "stage_ecf_batch").assert_called_once()
+        staged: tuple[object, ...] = mock_member(mock_db, "stage_ecf_batch").call_args.args
+        assert isinstance(staged[0], pl.DataFrame)
+        assert staged[0]["cnpj_basico"].to_list() == ["00000049"]
 
     def test_ecf_exits_when_no_ecf_archives_are_found(self, cfg: Config) -> None:
         cfg.output_format = "parquet"
         with (
             patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False, ecf=True)),
-            patch("main.Downloader") as mock_downloader_cls,
+            patch("main.Downloader", spec_set=True) as mock_downloader_cls,
         ):
-            mock_downloader = mock_downloader_cls.return_value
-            mock_downloader.get_directory_file_metadata.return_value = [RemoteFile(name="unrelated.zip")]
+            mock_downloader = mock_member(mock_downloader_cls, "return_value")
+            mock_member(mock_downloader, "get_directory_file_metadata").return_value = [
+                RemoteFile(name="unrelated.zip")
+            ]
 
             with pytest.raises(SystemExit) as exc_info:
                 main(cfg=cfg)
 
         assert exc_info.value.code == 1
-        mock_downloader.cleanup.assert_called_once()
+        mock_member(mock_downloader, "cleanup").assert_called_once()
 
     def test_ecf_parquet_writes_isolated_manifest_and_preserves_monthly_manifest(
         self, cfg: Config, tmp_path: Path
@@ -1449,12 +1455,12 @@ class TestEcfMode:
         with (
             patch("main.ECF_ZIP_PREFIXES", ("ENTIDADES-LUCRO-PRESUMIDO",)),
             patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False, ecf=True)),
-            patch("main.Downloader") as mock_downloader_cls,
+            patch("main.Downloader", spec_set=True) as mock_downloader_cls,
         ):
-            mock_downloader = mock_downloader_cls.return_value
+            mock_downloader = mock_member(mock_downloader_cls, "return_value")
             remote = [RemoteFile(name="entidades-lucro-presumido.zip", etag='"etag-lp-1"')]
-            mock_downloader.get_directory_file_metadata.return_value = remote
-            mock_downloader.download_files.return_value = downloads(
+            mock_member(mock_downloader, "get_directory_file_metadata").return_value = remote
+            mock_member(mock_downloader, "download_files").return_value = downloads(
                 [
                     (csv_2019, "entidades-lucro-presumido.zip"),
                     (csv_2020, "entidades-lucro-presumido.zip"),
@@ -1471,8 +1477,8 @@ class TestEcfMode:
         assert df["cnpj_basico"].to_list() == ["00000049", "00000049"]
         assert df["cnpj_da_scp"].to_list() == ["0", "03477793000122"]
 
-        assert json.loads((output / "manifest.json").read_text()) == monthly_manifest
-        ecf_manifest = json.loads((output / ECF_MANIFEST_FILENAME).read_text())
+        assert msgspec.json.decode((output / "manifest.json").read_bytes(), type=Manifest) == monthly_manifest
+        ecf_manifest = msgspec.json.decode((output / ECF_MANIFEST_FILENAME).read_bytes(), type=Manifest)
         assert ecf_manifest["sourceMonth"] == ecf_tracking_directory(remote)
         assert ecf_manifest["tables"]["regimes_tributarios"]["rows"] == 2
         assert not csv_2019.exists()
@@ -1602,18 +1608,20 @@ class TestEcfMode:
         with (
             patch("main.ECF_ZIP_PREFIXES", ("ENTIDADES-LUCRO-REAL",)),
             patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False, ecf=True)),
-            patch("main.Downloader") as mock_downloader_cls,
-            patch("database.Database") as mock_db_cls,
+            patch("main.Downloader", spec_set=True) as mock_downloader_cls,
+            patch("database.Database", spec_set=True) as mock_db_cls,
         ):
-            mock_downloader = mock_downloader_cls.return_value
-            mock_downloader.get_directory_file_metadata.return_value = v2
-            mock_downloader.download_archives.return_value = downloads([([csv_path], "entidades-lucro-real.zip")])
-            mock_db = mock_db_cls.return_value
-            mock_db.get_processed_files.side_effect = get_processed
+            mock_downloader = mock_member(mock_downloader_cls, "return_value")
+            mock_member(mock_downloader, "get_directory_file_metadata").return_value = v2
+            mock_member(mock_downloader, "download_archives").return_value = downloads(
+                [([csv_path], "entidades-lucro-real.zip")]
+            )
+            mock_db = mock_member(mock_db_cls, "return_value")
+            mock_member(mock_db, "get_processed_files").side_effect = get_processed
 
             main(cfg=cfg)
 
-        mock_db.ecf_snapshot.assert_called_once_with(
+        mock_member(mock_db, "ecf_snapshot").assert_called_once_with(
             "regimes-tributarios", dir_v2, ["entidades-lucro-real.zip"], replace=False
         )
 
@@ -1652,12 +1660,12 @@ def test_incomplete_ecf_listing_stops_before_force_or_replace(cfg: Config, outpu
     cfg.loading_strategy = "replace"
     with (
         patch("sys.argv", ["cnpj-pipeline", "--ecf", "--force"]),
-        patch("main.Downloader") as downloader,
-        patch("database.Database") as database,
+        patch("main.Downloader", spec_set=True) as downloader,
+        patch("database.Database", spec_set=True) as database,
         patch("main.run_postgres") as postgres,
         patch("main.run_parquet") as parquet,
     ):
-        downloader.return_value.get_directory_file_metadata.return_value = [
+        mock_member(mock_member(downloader, "return_value"), "get_directory_file_metadata").return_value = [
             RemoteFile("entidades-lucro-presumido.zip"),
             RemoteFile("entidades-lucro-arbitrado.zip"),
             RemoteFile("entidades-lucro-real.zip"),
@@ -1665,7 +1673,7 @@ def test_incomplete_ecf_listing_stops_before_force_or_replace(cfg: Config, outpu
         with pytest.raises(SystemExit) as error:
             main(cfg)
         assert error.value.code == 1
-        database.return_value.clear_processed_files.assert_not_called()
+        mock_member(mock_member(database, "return_value"), "clear_processed_files").assert_not_called()
         postgres.assert_not_called()
         parquet.assert_not_called()
 
@@ -1681,19 +1689,19 @@ def test_truncated_ecf_row_preserves_previous_export(cfg: Config, tmp_path: Path
     with (
         patch("sys.argv", ["cnpj-pipeline", "--ecf"]),
         patch("main.ECF_ZIP_PREFIXES", ("ENTIDADES-LUCRO-REAL",)),
-        patch("main.Downloader") as downloader,
+        patch("main.Downloader", spec_set=True) as downloader,
     ):
-        source = downloader.return_value
-        source.get_directory_file_metadata.return_value = [RemoteFile(archive, etag="v1")]
-        source.download_files.return_value = downloads([(csv, archive)])
+        source = mock_member(downloader, "return_value")
+        mock_member(source, "get_directory_file_metadata").return_value = [RemoteFile(archive, etag="v1")]
+        mock_member(source, "download_files").return_value = downloads([(csv, archive)])
         csv.write_text(header + row + ",1\n")
         main(cfg)
         table = Path(cfg.parquet_output_dir) / "regimes_tributarios.parquet"
         manifest = table.with_name(ECF_MANIFEST_FILENAME)
         previous = table.read_bytes(), manifest.read_bytes()
 
-        source.get_directory_file_metadata.return_value = [RemoteFile(archive, etag="v2")]
-        source.download_files.return_value = downloads([(csv, archive)])
+        mock_member(source, "get_directory_file_metadata").return_value = [RemoteFile(archive, etag="v2")]
+        mock_member(source, "download_files").return_value = downloads([(csv, archive)])
         csv.write_text(header + row + "\n")
         with pytest.raises(SystemExit) as error:
             main(cfg)

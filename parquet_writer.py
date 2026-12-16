@@ -159,7 +159,10 @@ class ParquetWriter:
         try:
             with pq.ParquetWriter(staged, schema, compression=COMPRESSION) as writer:
                 writer.add_key_value_metadata(self.provenance)
-                for year in years:
+                year_values: list[object] = years.to_list()
+                for year in year_values:
+                    if not isinstance(year, str | int) or isinstance(year, bool):
+                        raise ValueError("Expected a text or integer ECF tax year")
                     batch = source.filter(pl.col("ano") == year).unique(maintain_order=True).collect()
                     if any(batch.null_count().row(0)):
                         raise ValueError(f"Missing required ECF value in {year}")
