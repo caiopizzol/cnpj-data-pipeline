@@ -1809,6 +1809,47 @@ def test_concurrent_single_file_downloads_share_the_download_limit(config: Confi
 class TestEcfRootDownload:
     """Test root-level WebDAV listing and download for ECF archives."""
 
+    @pytest.mark.parametrize(
+        ("directory", "archive", "member"),
+        [
+            ("", "entidades-lucro-real.zip", "CNAECSV.D51213"),
+            ("2024-03", "Cnaes.zip", "Lucro Real.csv"),
+        ],
+    )
+    def test_wrong_dataset_cannot_satisfy_an_archive(
+        self, config: Config, tmp_path: Path, directory: str, archive: str, member: str
+    ) -> None:
+        payload = _create_test_zip(tmp_path, {member: "wrong dataset"})
+        with (
+            patch("requests.get", return_value=_ScriptedResponse([payload], {"Content-Length": str(len(payload))})),
+            pytest.raises(ValueError, match="No recognized source files"),
+        ):
+            Downloader(config).download_file(directory, archive)
+        assert not (tmp_path / member).exists()
+
+    @pytest.mark.parametrize("cached", ["zip", "part"])
+    def test_ecf_refresh_without_version_cannot_reuse_prior_release(
+        self, config: Config, tmp_path: Path, cached: str
+    ) -> None:
+        config.keep_files = True
+        archive = "entidades-lucro-real.zip"
+        path = tmp_path / (f"root.{archive}" if cached == "zip" else f"{archive}.root.part")
+        path.write_bytes(_create_test_zip(tmp_path, {"Lucro Real.csv": "old"}))
+        version = path.with_name(path.name + ".version")
+        version.write_text("v1")
+        payload = _create_test_zip(tmp_path, {"Lucro Real.csv": "new"})
+        get = _ScriptedGet([_ScriptedResponse([payload], {"Content-Length": str(len(payload))})])
+        downloader = Downloader(config, share_token=config.ecf_share_token)
+        with (
+            patch("requests.request", return_value=MagicMock(content=_webdav_xml([f"/{archive}"]))),
+            patch("requests.get", get),
+        ):
+            downloader.get_directory_file_metadata("")
+            paths = downloader.download_file("", archive)
+        assert paths[0].read_text() == "new"
+        assert "Range" not in get.calls[0]["headers"]
+        assert not version.exists()
+
     def test_custom_share_token_overrides_auth(self, config: Config) -> None:
         ecf_downloader = Downloader(config, share_token=config.ecf_share_token)
         assert ecf_downloader.auth == (config.ecf_share_token, "")

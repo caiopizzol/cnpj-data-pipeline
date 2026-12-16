@@ -20,7 +20,7 @@ from tqdm import tqdm
 
 from config import Config
 from file_types import CNPJ_FILE_PATTERNS as CNPJ_FILE_PATTERNS
-from file_types import REFERENCE_FILES
+from file_types import REFERENCE_FILES, get_file_type, get_zip_file_type
 
 logger = logging.getLogger(__name__)
 
@@ -225,8 +225,7 @@ class Downloader:
             size = int(size_text) if size_text.isdigit() else None
 
             remote_file = RemoteFile(name=name, etag=etag, last_modified=last_modified, size=size)
-            if remote_file.version_token:
-                self._remote_versions[(directory, name)] = remote_file.version_token
+            self._remote_versions[(directory, name)] = remote_file.version_token
             files.append(remote_file)
 
         return files
@@ -308,20 +307,23 @@ class Downloader:
         # Use info logging when tqdm is disabled (e.g., Docker, CI)
         log = logger.info if os.environ.get("TQDM_DISABLE") else logger.debug
         expected_version = self._remote_versions.get((directory, filename), "")
+        is_ecf = get_zip_file_type(filename) == "REGIMETRIBUTARIOCSV"
+        # ECF reuses the same archive names across releases, unlike month-scoped downloads.
+        bypass_cache = self.force_download or (is_ecf and not expected_version)
         version_path = zip_path.with_name(f"{zip_path.name}.version")
         part_path = zip_path.with_name(f"{filename}.{self._directory_slug(directory)}.part")
         part_version_path = part_path.with_name(f"{part_path.name}.version")
 
         if (
             self.config.keep_files
-            and not self.force_download
+            and not bypass_cache
             and zip_path.exists()
             and self._cached_zip_version_matches(zip_path, expected_version, part_path)
             and self._cached_zip_is_valid(zip_path)
         ):
             log(f"Using cached: {filename}")
         else:
-            if self.force_download:
+            if bypass_cache:
                 part_path.unlink(missing_ok=True)
                 part_version_path.unlink(missing_ok=True)
                 version_path.unlink(missing_ok=True)
@@ -353,6 +355,9 @@ class Downloader:
 
                     if is_cnpj_file:
                         member_path = Path(member)
+                        is_ecf_member = get_file_type(member_path.name) == "REGIMETRIBUTARIOCSV"
+                        if is_ecf_member != is_ecf:
+                            continue
                         extract_path = self.temp_path / member_path
                         if (
                             member_path.is_absolute()
