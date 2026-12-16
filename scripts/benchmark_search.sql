@@ -37,7 +37,7 @@ BEGIN
         END LOOP;
         SELECT percentile_disc(ARRAY[0.50, 0.95]) WITHIN GROUP (ORDER BY ms)
         INTO percentiles FROM unnest(times) AS t(ms);
-        RAISE NOTICE '% (30 runs): p50 % ms, p95 % ms, % rows, % shared hits, % shared reads',
+        RAISE NOTICE '% (30 runs): p50 % ms, p95 % ms. Last run: % rows, % shared hits, % shared reads',
             label, percentiles[1], percentiles[2], plan->0->'Plan'->>'Actual Rows',
             plan->0->'Plan'->>'Shared Hit Blocks', plan->0->'Plan'->>'Shared Read Blocks';
     END LOOP;
