@@ -53,13 +53,13 @@ jobs:
         run: uv run --frozen basedpyright --warnings --project basedpyrightconfig.json
 
       - name: Test with coverage
-        run: uv run --frozen pytest --cov --cov-report=xml --cov-report=term-missing
+        run: uv run --frozen pytest --cov --cov-report=xml --cov-report=term-missing --junitxml=.verification/check.xml
 
       - name: Build Docker image
         run: docker build -t cnpj-recovery:ci .
 
       - name: Test Docker recovery
-        run: CNPJ_TEST_IMAGE=cnpj-recovery:ci uv run --frozen pytest tests/test_docker_recovery.py
+        run: CNPJ_TEST_IMAGE=cnpj-recovery:ci uv run --frozen pytest tests/test_docker_recovery.py --junitxml=.verification/docker-amd64.xml
 
       - uses: docker/setup-qemu-action@v4
         with:
@@ -69,10 +69,18 @@ jobs:
         run: docker build --platform linux/arm64 -t cnpj-recovery:arm64 .
 
       - name: Test ARM64 Docker recovery
-        run: CNPJ_TEST_IMAGE=cnpj-recovery:arm64 CNPJ_TEST_PLATFORM=linux/arm64 uv run --frozen pytest tests/test_docker_recovery.py
+        run: CNPJ_TEST_IMAGE=cnpj-recovery:arm64 CNPJ_TEST_PLATFORM=linux/arm64 uv run --frozen pytest tests/test_docker_recovery.py --junitxml=.verification/docker-arm64.xml
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v5
         with:
           use_oidc: true
           fail_ci_if_error: true
+
+      - name: Save verification results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verification
+          path: .verification/*.xml
+          include-hidden-files: true
