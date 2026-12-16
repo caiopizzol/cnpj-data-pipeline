@@ -338,6 +338,20 @@ class TestTransform:
         ]
         assert result["quantidade_de_escrituracoes"].to_list() == ["1", "2", "1", "1"]
 
+    def test_transform_regime_tributario_derives_basico_from_cnpj_alone(self) -> None:
+        df = pl.DataFrame({"cnpj": ["12.abc.678/0001-99"]})
+
+        result = transform(df, "REGIMETRIBUTARIOCSV")
+
+        assert result.to_dicts() == [{"cnpj": "12ABC678000199", "cnpj_basico": "12ABC678"}]
+
+    def test_transform_regime_tributario_without_identifiers(self) -> None:
+        df = pl.DataFrame({"ano": [" 2024 "], "forma_de_tributacao": [" LUCRO REAL "]})
+
+        result = transform(df, "REGIMETRIBUTARIOCSV")
+
+        assert result.to_dicts() == [{"ano": "2024", "forma_de_tributacao": "LUCRO REAL"}]
+
 
 class TestSocioId:
     """socio_id is a deterministic UUID over the canonical identity tuple.
@@ -891,6 +905,15 @@ class TestTypedCasts:
         assert out["quantidade_de_escrituracoes"].dtype == pl.Int32
         assert out["ano"].to_list() == [2024, None]
         assert out["quantidade_de_escrituracoes"].to_list() == [1, 3]
+
+    @pytest.mark.parametrize(("column", "value"), [("ano", 2024), ("quantidade_de_escrituracoes", 3)])
+    def test_regime_tributario_casts_numeric_columns_independently(self, column: str, value: int) -> None:
+        df = pl.DataFrame({column: [str(value)]})
+
+        out = apply_typed_casts(df, "REGIMETRIBUTARIOCSV")
+
+        assert out.schema == {column: pl.Int32}
+        assert out[column].to_list() == [value]
 
     def test_noop_on_reference_table(self) -> None:
         """Reference tables have no date or numeric columns to cast."""
