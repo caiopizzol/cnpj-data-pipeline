@@ -67,7 +67,7 @@ def count_rows(db: Database, table: str) -> int:
 
 def load_source_fixtures(db: Database) -> None:
     for name in PROCESSING_ORDER:
-        for batch, table, columns in process_file(FIXTURES_DIR / name, batch_size=1000):
+        for batch, table, columns in process_file(FIXTURES_DIR / name, batch_size=500000):
             db.bulk_upsert(batch, table, columns)
 
 

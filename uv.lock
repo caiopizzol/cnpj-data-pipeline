@@ -90,8 +90,8 @@ wheels = [
 
 [[package]]
 name = "cnpj-data-pipeline"
-version = "1.38.9"
-source = { virtual = "." }
+version = "1.38.10"
+source = { editable = "." }
 dependencies = [
     { name = "polars" },
     { name = "psycopg2-binary" },

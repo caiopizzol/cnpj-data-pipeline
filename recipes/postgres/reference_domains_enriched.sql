@@ -12,9 +12,9 @@
 --
 -- Apply after the pipeline finishes ingest, BEFORE any recipe that wants the
 -- enriched descriptions:
---     psql "$DATABASE_URL" -f recipes/postgres/reference_domains_enriched.sql
---     psql "$DATABASE_URL" -f recipes/postgres/reference_domain_labels.sql
---     psql "$DATABASE_URL" -f recipes/postgres/empresa_detalhe.sql
+--     psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/reference_domains_enriched.sql
+--     psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/reference_domain_labels.sql
+--     psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/empresa_detalhe.sql
 --
 -- Dependencies: motivos, paises, qualificacoes_socios (base load).
 --
@@ -47,6 +47,8 @@
 -- ---------------------------------------------------------------------------
 -- motivos_enriched
 -- ---------------------------------------------------------------------------
+BEGIN;
+
 DROP TABLE IF EXISTS motivos_enriched;
 CREATE TABLE motivos_enriched AS
 SELECT
@@ -74,8 +76,8 @@ WHERE NOT EXISTS (SELECT 1 FROM motivos m WHERE m.codigo = s.codigo);
 ALTER TABLE motivos_enriched ADD PRIMARY KEY (codigo);
 
 -- NOTE: SERPRO's pais.csv stores codes unpadded (e.g. "15", "42"); the pipeline
--- pads estabelecimentos/socios.pais to 3 digits (zfill). The supplemental rows
--- below use the 3-digit form so they match the data's padded codes.
+-- pads estabelecimentos.pais to 3 digits (zfill), and socios.pais arrives padded.
+-- The supplemental rows below use the 3-digit form so they match the data.
 
 -- ---------------------------------------------------------------------------
 -- paises_enriched
@@ -160,3 +162,5 @@ ALTER TABLE qualificacoes_socios_enriched ADD PRIMARY KEY (codigo);
 ANALYZE motivos_enriched;
 ANALYZE paises_enriched;
 ANALYZE qualificacoes_socios_enriched;
+
+COMMIT;
