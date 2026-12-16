@@ -113,7 +113,7 @@ wheels = [
 
 [[package]]
 name = "cnpj-data-pipeline"
-version = "1.39.0"
+version = "1.40.0"
 source = { editable = "." }
 dependencies = [
     { name = "polars" },

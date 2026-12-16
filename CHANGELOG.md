@@ -2,6 +2,20 @@
 
 <!-- version list -->
 
+## [1.40.0](https://github.com/caiopizzol/cnpj-data-pipeline/compare/v1.39.0...v1.40.0) (2026-12-16)
+
+
+### Features
+
+* **recovery:** verify installed CLI retries and guard Parquet publication ([#175](https://github.com/caiopizzol/cnpj-data-pipeline/issues/175)) ([5179eca](https://github.com/caiopizzol/cnpj-data-pipeline/commit/5179eca3830fc5409d1db86e839d125d4d0a2660))
+* **verify:** require PostgreSQL and isolate full pipeline checks ([#173](https://github.com/caiopizzol/cnpj-data-pipeline/issues/173)) ([046bacf](https://github.com/caiopizzol/cnpj-data-pipeline/commit/046bacf1d709654e830572c3411db98b3e5649e0))
+* **verify:** select checks from Git changes and guide agents ([#178](https://github.com/caiopizzol/cnpj-data-pipeline/issues/178)) ([d184a92](https://github.com/caiopizzol/cnpj-data-pipeline/commit/d184a9273837aab751ecea0bff5f1e6d79e77248))
+
+
+### Performance Improvements
+
+* **guards:** bound repeated scans of nested exception paths ([#167](https://github.com/caiopizzol/cnpj-data-pipeline/issues/167)) ([e92bb57](https://github.com/caiopizzol/cnpj-data-pipeline/commit/e92bb57c3cf5d7f94086ea2aa3b4542e99a2a31d))
+
 ## [1.39.0](https://github.com/caiopizzol/cnpj-data-pipeline/compare/v1.38.10...v1.39.0) (2026-12-16)
 
 
