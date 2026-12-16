@@ -296,7 +296,8 @@ class Downloader:
 
         log = logger.info if os.environ.get("TQDM_DISABLE") else logger.debug
         expected_version = self._remote_versions.get((directory, filename), "")
-        is_ecf = get_zip_file_type(filename) == "REGIMETRIBUTARIOCSV"
+        archive_type = get_zip_file_type(filename)
+        is_ecf = archive_type == "REGIMETRIBUTARIOCSV"
         bypass_cache = self.force_download or (is_ecf and not expected_version)
         version_path = zip_path.with_name(f"{zip_path.name}.version")
         part_path = zip_path.with_name(f"{filename}.{self._directory_slug(directory)}.part")
@@ -338,11 +339,14 @@ class Downloader:
                         continue
                     member = info.filename
                     member_path = Path(member)
-                    is_ecf_member = get_file_type(member_path.name) == "REGIMETRIBUTARIOCSV"
+                    member_type = get_file_type(member_path.name)
+                    is_ecf_member = member_type == "REGIMETRIBUTARIOCSV"
                     if is_ecf and member_path.suffix.lower() == ".csv" and not is_ecf_member:
                         raise ValueError(f"Unrecognized ECF CSV in {filename}: {member}")
                     if is_ecf != is_ecf_member:
                         continue
+                    if archive_type and member_type and member_type != archive_type:
+                        raise ValueError(f"Unexpected source file in {filename}: {member}")
                     member_upper = member.upper()
                     if is_ecf or any(pattern in member_upper for pattern in CNPJ_FILE_PATTERNS):
                         extract_path = self.temp_path / member_path
@@ -362,10 +366,12 @@ class Downloader:
                         logger.debug(f"Extracted: {member}")
 
             if not extracted_files:
-                zip_path.unlink(missing_ok=True)
                 source_label = f"{dir_segment}/{filename}" if dir_segment else filename
                 raise ValueError(f"No recognized source files in {source_label}")
 
+        except ValueError:
+            zip_path.unlink(missing_ok=True)
+            raise
         finally:
             if zip_path.exists() and not self.config.keep_files:
                 zip_path.unlink()
