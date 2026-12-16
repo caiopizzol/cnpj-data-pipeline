@@ -1,10 +1,11 @@
 #!/bin/sh
 set -eu
 
-container=$(docker run --rm -d -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=postgres postgres:16-alpine)
-trap 'docker rm -f "$container" >/dev/null' EXIT
+container=
+trap 'if [ -n "$container" ]; then docker rm -f "$container" >/dev/null; fi' EXIT
 trap 'exit 1' HUP INT TERM
 
+container=$(docker run --rm -d -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=postgres postgres:16-alpine)
 port=$(docker port "$container" 5432/tcp)
 export CNPJ_TEST_PG_PORT="${port##*:}" CNPJ_TEST_PG_CONTAINER="$container"
 unset PGHOSTADDR PGSERVICE DATABASE_URL CNPJ_TEST_IMAGE PYTEST_ADDOPTS
