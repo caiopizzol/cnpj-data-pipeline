@@ -1,0 +1,28 @@
+name: Review policy
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, edited, auto_merge_enabled]
+
+permissions:
+  checks: read
+  contents: read
+
+concurrency:
+  group: review-policy-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    name: Review policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/review-policy
+      - run: node .github/review-policy/run.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}

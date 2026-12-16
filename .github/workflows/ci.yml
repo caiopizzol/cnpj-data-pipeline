@@ -29,6 +29,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v6
+      - name: Test review policy
+        run: node --test .github/review-policy/*.test.mjs
 
       - uses: astral-sh/setup-uv@v7
 
