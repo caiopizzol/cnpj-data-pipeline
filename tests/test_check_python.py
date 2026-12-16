@@ -141,6 +141,18 @@ def test_allows_short_output_inputs_and_messages(source: str) -> None:
 
 
 @pytest.mark.parametrize("statement", ["with", "async with"])
+def test_only_context_manager_targets_shadow_outer_bindings(statement: str) -> None:
+    source = rf"""async def test_output():
+    expected = "a\nb\nc\nd"
+    {statement} context([expected for expected in items]): pass
+    assert result == expected
+    {statement} context as expected: pass
+    assert result == expected
+"""
+    assert [line for line, _ in violations(source)] == [4]
+
+
+@pytest.mark.parametrize("statement", ["with", "async with"])
 def test_context_manager_assignments_remain_visible(statement: str) -> None:
     source = rf"""async def test_output():
     {statement} context:

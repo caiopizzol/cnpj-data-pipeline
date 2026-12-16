@@ -36,6 +36,44 @@ def test_rejects_calls_on_unchecked_dynamic_results(source: str) -> None:
     assert list(violations(source))
 
 
+@pytest.mark.parametrize("handler", ["raise", "return", "import json"])
+def test_json_import_survives_all_continuing_paths(handler: str) -> None:
+    source = f"""def parse():
+    try:
+        import json
+    except ImportError:
+        {handler}
+    json.loads(data)()
+"""
+    assert [line for line, _ in violations(source)] == [6]
+
+
+@pytest.mark.parametrize("prefix", ["", "import json as decoder"])
+def test_ambiguous_fallback_invalidates_decoder_alias(prefix: str) -> None:
+    source = f"""{prefix}
+try:
+    import other as decoder
+except ImportError:
+    import json as decoder
+decoder.loads(data)()
+"""
+    assert not list(violations(source))
+
+
+def test_try_else_and_finally_follow_their_execution_order() -> None:
+    source = """try:
+    from json import loads as decode
+except ImportError:
+    raise
+else:
+    decode(data)()
+finally:
+    decode = typed_factory
+decode(data)()
+"""
+    assert [line for line, _ in violations(source)] == [6]
+
+
 def test_json_imports_respect_function_scopes_and_local_bindings() -> None:
     source = """import json as decoder
 from json import load as read

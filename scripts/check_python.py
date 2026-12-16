@@ -3,7 +3,7 @@ import os
 import subprocess
 import sys
 import tokenize
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from io import BytesIO, StringIO
 from pathlib import Path
 
@@ -72,6 +72,10 @@ def comparisons(node: ast.AST, values: dict[str, str]) -> Iterator[tuple[ast.exp
 
 def shadowed_names(node: ast.AST) -> Iterator[str]:
     match node:
+        case ast.withitem(optional_vars=target):
+            if target is not None:
+                yield from shadowed_names(target)
+            return
         case ast.arg(arg=name) | ast.Name(id=name, ctx=ast.Store()):
             yield name
         case ast.ExceptHandler() | ast.MatchAs() | ast.MatchStar():
@@ -93,12 +97,6 @@ def blocks(tree: ast.stmt) -> Iterator[tuple[ast.AST, list[ast.stmt]]]:
         case ast.If() | ast.While() | ast.For() | ast.AsyncFor():
             yield tree, tree.body
             yield tree, tree.orelse
-        case ast.Try() | ast.TryStar():
-            yield tree, tree.body
-            for handler in tree.handlers:
-                yield handler, handler.body
-            yield tree, tree.orelse
-            yield tree, tree.finalbody
         case ast.Match():
             for branch in tree.cases:
                 yield branch, branch.body
@@ -106,9 +104,25 @@ def blocks(tree: ast.stmt) -> Iterator[tuple[ast.AST, list[ast.stmt]]]:
             return
 
 
+def check_try(
+    node: ast.Try | ast.TryStar, values: dict[str, str], aliases: dict[str, str]
+) -> Iterator[tuple[int, str]]:
+    paths: list[tuple[ast.AST, list[ast.stmt]]] = [(node, node.body + node.orelse)]
+    paths.extend((handler, handler.body) for handler in node.handlers)
+    common: dict[str, str] | None = None
+    for scope, body in paths:
+        bindings = yield from check_block(scope, body, values, aliases)
+        if any(isinstance(stmt, (ast.Raise, ast.Return, ast.Break, ast.Continue)) for stmt in body):
+            continue
+        common = bindings if common is None else dict(common.items() & bindings.items())
+    final = yield from check_block(node, node.finalbody, values, aliases if common is None else common)
+    aliases.clear()
+    aliases.update(final)
+
+
 def check_block(
     scope: ast.AST, body: list[ast.stmt], inherited: dict[str, str], inherited_aliases: dict[str, str]
-) -> Iterator[tuple[int, str]]:
+) -> Generator[tuple[int, str], None, dict[str, str]]:
     shared = isinstance(scope, (ast.With, ast.AsyncWith))
     values = inherited if shared else inherited.copy()
     aliases = inherited_aliases if shared else inherited_aliases.copy()
@@ -134,6 +148,8 @@ def check_block(
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             aliases.pop(node.name, None)
             values.pop(node.name, None)
+        elif isinstance(node, (ast.Try, ast.TryStar)):
+            yield from check_try(node, values, aliases)
         for operand, local in comparisons(node, values):
             if sum(bool(line.strip()) for line in written_text(operand, local).splitlines()) >= 4:
                 yield operand.lineno, "Record expected output to a file instead of writing four or more lines by hand."
@@ -142,6 +158,7 @@ def check_block(
             yield from check_block(
                 child, block, inherited if method else values, inherited_aliases if method else aliases
             )
+    return aliases
 
 
 def unchecked_calls(node: ast.stmt, aliases: dict[str, str]) -> Iterator[tuple[int, str]]:
