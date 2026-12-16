@@ -95,6 +95,7 @@ def test_reports_invalid_source_and_continues(repository: None, capsys: pytest.C
         r'assert b"a\nb\nc\nd" != output',
         r'assert "a\nb\n" + "c\nd" in output',
         r'assert output == f"a\n{version}\nb\nc\nd"',
+        r'assert output == f"a\nb\nc\n{42}"',
         r'assert output == "\n".join(["a", "b", "c", "d"])',
         r'assert "\n".join(("a", "b", "c", "d")) not in output',
         r'self.assertEqual(output, "a\nb\nc\nd".strip())',
@@ -102,6 +103,10 @@ def test_reports_invalid_source_and_continues(repository: None, capsys: pytest.C
         'expected = """one\ntwo\nthree\nfour"""\nassert result == expected',
         'expected = """one\ntwo\nthree\nfour"""\nself.assertEqual(result, expected)',
         'expected: str = """one\ntwo\nthree\nfour"""\nassert expected == result',
+        'EXPECTED = "a\\nb\\nc\\nd"\ndef test_output():\n    assert result == EXPECTED',
+        'EXPECTED = "a\\nb\\nc\\nd"\nclass Test:\n    EXPECTED = "ok"\n    def test(self): assert result == EXPECTED',
+        'expected = "a\\nb\\nc\\nd"\nwith context:\n    assert result == expected',
+        'expected = "a\\nb\\nc\\nd"\nassert result == expected.strip()',
     ],
 )
 def test_rejects_handwritten_output(source: str) -> None:
@@ -113,12 +118,29 @@ def test_rejects_handwritten_output(source: str) -> None:
     [
         r'assert output == "one line"',
         r'assert output == "one\n\ntwo\n  \nthree\n"',
+        r'assert output == f"a\nb\nc\n{version}"',
         r"assert output == recorded.read_text()",
         r'assert process("a\nb\nc\nd") == "ok"',
         r'assert output == actual, "a\nb\nc\nd"',
         r'self.assertEqual(output, actual, "a\nb\nc\nd")',
         'expected = """one\ntwo\nthree\nfour"""\nexpected = "ok"\nassert result == expected',
+        'expected = "ok"\nif case:\n    expected = "a\\nb\\nc\\nd"\nelse:\n    assert result == expected',
+        'expected = "a\\nb\\nc\\nd"\ndef test_output(expected):\n    assert result == expected',
+        'expected = "a\\nb\\nc\\nd"\nfor expected in ["ok"]:\n    assert result == expected',
+        'expected = "a\\nb\\nc\\nd"\nwith ctx as expected:\n    assert result == expected',
+        'expected = "a\\nb\\nc\\nd"\ntry: run()\nexcept Error as expected:\n    assert result == expected',
     ],
 )
 def test_allows_short_output_inputs_and_messages(source: str) -> None:
     assert not list(violations(source))
+
+
+def test_reports_only_the_assertion_using_copied_output() -> None:
+    source = r"""expected = "a\nb\nc\nd"
+match response:
+    case {"text": expected}:
+        assert result == expected
+    case _:
+        assert result == expected
+"""
+    assert [line for line, _ in violations(source)] == [6]

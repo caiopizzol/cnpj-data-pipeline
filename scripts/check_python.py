@@ -8,22 +8,26 @@ from io import BytesIO, StringIO
 from pathlib import Path
 
 
-def written_text(node: ast.expr) -> str:
+def written_text(node: ast.expr, values: dict[str, ast.expr]) -> str:
     match node:
+        case ast.Name(id=name) if name in values:
+            return written_text(values[name], {})
         case ast.Constant(value=str() as text):
             return text
         case ast.Constant(value=bytes() as data):
             return data.decode("latin-1")
+        case ast.FormattedValue(value=ast.Constant(value=int() | float() | complex() | None as literal)):
+            return str(literal)
         case ast.JoinedStr(values=parts):
-            return "".join(written_text(part) for part in parts)
+            return "".join(written_text(part, values) for part in parts)
         case ast.FormattedValue(value=value):
-            return written_text(value)
+            return written_text(value, values)
         case ast.BinOp(left=left, op=ast.Add(), right=right):
-            return written_text(left) + written_text(right)
+            return written_text(left, values) + written_text(right, values)
         case ast.Call(func=ast.Attribute(value=separator, attr="join"), args=[ast.List() | ast.Tuple() as parts]):
-            return written_text(separator).join(written_text(part) for part in parts.elts)
+            return written_text(separator, values).join(written_text(part, values) for part in parts.elts)
         case ast.Call(func=ast.Attribute(value=value, attr="strip" | "rstrip" | "lstrip")):
-            return written_text(value)
+            return written_text(value, values)
         case _:
             return ""
 
@@ -44,9 +48,47 @@ def comparisons(node: ast.AST) -> Iterator[ast.expr]:
                     yield keyword.value
 
 
-def copied_output(tree: ast.AST) -> Iterator[tuple[int, str]]:
-    values: dict[str, ast.expr] = {}
-    for node in ast.iter_child_nodes(tree):
+def shadowed_names(node: ast.AST) -> Iterator[str]:
+    match node:
+        case ast.arg(arg=name) | ast.Name(id=name, ctx=ast.Store()):
+            yield name
+        case ast.ExceptHandler() | ast.MatchAs() | ast.MatchStar():
+            if node.name:
+                yield node.name
+        case ast.MatchMapping(rest=str() as name):
+            yield name
+        case _:
+            pass
+    for child in ast.iter_child_nodes(node):
+        if not isinstance(child, (ast.stmt, ast.excepthandler, ast.match_case)):
+            yield from shadowed_names(child)
+
+
+def blocks(tree: ast.stmt) -> Iterator[tuple[ast.AST, list[ast.stmt]]]:
+    match tree:
+        case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef() | ast.With() | ast.AsyncWith():
+            yield tree, tree.body
+        case ast.If() | ast.While() | ast.For() | ast.AsyncFor():
+            yield tree, tree.body
+            yield tree, tree.orelse
+        case ast.Try() | ast.TryStar():
+            yield tree, tree.body
+            for handler in tree.handlers:
+                yield handler, handler.body
+            yield tree, tree.orelse
+            yield tree, tree.finalbody
+        case ast.Match():
+            for branch in tree.cases:
+                yield branch, branch.body
+        case _:
+            return
+
+
+def copied_output(scope: ast.AST, body: list[ast.stmt], inherited: dict[str, ast.expr]) -> Iterator[tuple[int, str]]:
+    values = inherited.copy()
+    for name in shadowed_names(scope):
+        values.pop(name, None)
+    for node in body:
         if isinstance(node, ast.Assign):
             for target in node.targets:
                 if isinstance(target, ast.Name):
@@ -54,10 +96,11 @@ def copied_output(tree: ast.AST) -> Iterator[tuple[int, str]]:
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
             values[node.target.id] = node.value
         for operand in comparisons(node):
-            value = values.get(operand.id, operand) if isinstance(operand, ast.Name) else operand
-            if sum(bool(line.strip()) for line in written_text(value).splitlines()) >= 4:
+            if sum(bool(line.strip()) for line in written_text(operand, values).splitlines()) >= 4:
                 yield operand.lineno, "Record expected output to a file instead of writing four or more lines by hand."
-        yield from copied_output(node)
+        for child, block in blocks(node):
+            method = isinstance(scope, ast.ClassDef) and isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+            yield from copied_output(child, block, inherited if method else values)
 
 
 def violations(source: str) -> Iterator[tuple[int, str]]:
@@ -68,7 +111,8 @@ def violations(source: str) -> Iterator[tuple[int, str]]:
             continue
         yield token.start[0], "Remove this comment or suppression."
 
-    yield from copied_output(ast.parse(source))
+    tree = ast.parse(source)
+    yield from copied_output(tree, tree.body, {})
 
 
 def main(*, staged: bool = False) -> int:
