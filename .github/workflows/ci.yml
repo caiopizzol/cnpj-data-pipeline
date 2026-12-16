@@ -45,7 +45,10 @@ jobs:
         run: uv run --frozen ruff format --check .
 
       - name: Typecheck
-        run: uv run --frozen basedpyright --warnings
+        run: uv run --frozen pyright
+
+      - name: Basedpyright
+        run: uv run --frozen basedpyright --warnings --project basedpyrightconfig.json
 
       - name: Test with coverage
         run: uv run --frozen pytest --cov --cov-report=xml --cov-report=term-missing

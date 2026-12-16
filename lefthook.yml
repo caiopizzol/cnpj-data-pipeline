@@ -8,7 +8,9 @@ pre-commit:
     guards:
       run: uv run --frozen python scripts/check_python.py --staged
     typecheck:
-      run: uv run --frozen basedpyright --warnings
+      run: uv run --frozen pyright
+    basedpyright:
+      run: uv run --frozen basedpyright --warnings --project basedpyrightconfig.json
     ruff:
       glob: "*.py"
       run: uv run ruff check --fix {staged_files} && git add {staged_files}

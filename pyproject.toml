@@ -47,6 +47,7 @@ dev = [
     "msgspec>=0.23.0",
     "numpy>=2.4.6",
     "pyarrow-stubs>=20.0.0.20260819",
+    "pyright==1.1.414",
     "pytest>=9.0.2",
     "pytest-cov>=7.0.0",
     "ruff>=0.17.7",
@@ -68,11 +69,6 @@ select = ["E", "F", "I", "S101", "T20", "TID251"]
 "typing.cast".msg = "Validate the value and narrow its type."
 "typing_extensions.cast".msg = "Validate the value and narrow its type."
 
-[tool.basedpyright]
+[tool.pyright]
 typeCheckingMode = "strict"
 pythonVersion = "3.11"
-reportAny = "error"
-reportExplicitAny = "error"
-reportMatchNotExhaustive = "error"
-reportTypedDictNotRequiredAccess = "error"
-enableTypeIgnoreComments = false
