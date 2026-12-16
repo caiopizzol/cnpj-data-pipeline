@@ -17,10 +17,30 @@ FILE_MAPPINGS = {
 
 ECF_CSV_PATTERNS = (
     "IMUNES E ISENTAS",
+    "IMUNES-E-ISENTAS",
     "LUCRO ARBITRADO",
     "LUCRO PRESUMIDO",
     "LUCRO REAL",
 )
+
+# Current Receita Federal Imunes e Isentas archives (Dec 2026+) ship 12
+# pipe-delimited columns with one row per ECF filing instead of the 5-column
+# comma-delimited aggregated layout used by the Lucro Real/Presumido/Arbitrado
+# archives.
+ECF_DETAILED_COLUMNS = [
+    "cnpj",
+    "razao_social",
+    "cod_scp",
+    "dt_ini",
+    "dt_fin",
+    "forma_trib",
+    "cod_tipo_entidade",
+    "tipo_entidade",
+    "sit_especial",
+    "cnae",
+    "cod_nat",
+    "f0000_ano",
+]
 
 # Column names by file type
 COLUMNS = {
@@ -152,6 +172,13 @@ DEPENDENCY_GROUPS = [
 # Flat processing order derived from dependency groups (for sorting)
 PROCESSING_ORDER = [ft for group in DEPENDENCY_GROUPS for ft in group]
 
+ECF_ZIP_PREFIXES = (
+    "ENTIDADES-IMUNES-E-ISENTAS",
+    "ENTIDADES-LUCRO-ARBITRADO",
+    "ENTIDADES-LUCRO-PRESUMIDO",
+    "ENTIDADES-LUCRO-REAL",
+)
+
 # ZIP filename prefix → file type (zip names differ from CSV names inside)
 ZIP_PREFIX_MAP = [
     ("SIMPLES", "SIMPLESCSV"),
@@ -164,10 +191,7 @@ ZIP_PREFIX_MAP = [
     ("EMPRES", "EMPRECSV"),
     ("ESTABELE", "ESTABELE"),
     ("SOCIO", "SOCIOCSV"),
-    ("ENTIDADES-IMUNES-E-ISENTAS", "REGIMETRIBUTARIOCSV"),
-    ("ENTIDADES-LUCRO-ARBITRADO", "REGIMETRIBUTARIOCSV"),
-    ("ENTIDADES-LUCRO-PRESUMIDO", "REGIMETRIBUTARIOCSV"),
-    ("ENTIDADES-LUCRO-REAL", "REGIMETRIBUTARIOCSV"),
+    *((prefix, "REGIMETRIBUTARIOCSV") for prefix in ECF_ZIP_PREFIXES),
 ]
 
 

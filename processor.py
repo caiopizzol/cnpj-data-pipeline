@@ -8,10 +8,11 @@ import tempfile
 from collections.abc import Generator
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 import polars as pl
 
-from file_types import COLUMNS, FILE_MAPPINGS, OUTPUT_COLUMNS
+from file_types import COLUMNS, ECF_DETAILED_COLUMNS, FILE_MAPPINGS, OUTPUT_COLUMNS
 from file_types import get_file_type as get_file_type
 
 logger = logging.getLogger(__name__)
@@ -34,19 +35,62 @@ class LayoutDriftError(ValueError):
     """Raised when the CSV width or ECF header differs from the expected schema."""
 
 
+def _detect_ecf_layout(utf8_file: Path) -> Literal["standard", "detailed"] | None:
+    """Detect and validate the ECF CSV layout (5-column comma or 12-column pipe).
+
+    Returns ``None`` for empty files so Polars handles them uniformly.
+    Raises ``LayoutDriftError`` when the header matches neither known ECF layout.
+    """
+    with open(utf8_file, encoding="utf-8-sig", newline="") as f:
+        first_line = f.readline()
+    if first_line == "":
+        return None
+
+    if "|" in first_line:
+        header = [col.strip().lower() for col in first_line.rstrip("\r\n").split("|")]
+        if header == ECF_DETAILED_COLUMNS:
+            return "detailed"
+        raise LayoutDriftError(
+            f"Layout drift in {utf8_file.name} (REGIMETRIBUTARIOCSV): "
+            f"expected {len(ECF_DETAILED_COLUMNS)} pipe-delimited columns "
+            f"{ECF_DETAILED_COLUMNS}, got {len(header)} ({header}). "
+            f"Receita Federal may have changed the file layout - update "
+            f"ECF_DETAILED_COLUMNS in file_types.py before re-running."
+        )
+
+    first_row = next(csv.reader([first_line], delimiter=","))
+    expected = len(COLUMNS["REGIMETRIBUTARIOCSV"])
+    actual = len(first_row)
+    if actual != expected:
+        raise LayoutDriftError(
+            f"Layout drift in {utf8_file.name} (REGIMETRIBUTARIOCSV): "
+            f"expected {expected} columns, got {actual}. "
+            f"Receita Federal may have changed the file layout - update "
+            f"COLUMNS['REGIMETRIBUTARIOCSV'] in file_types.py before re-running."
+        )
+    if [field.strip().lower() for field in first_row] != COLUMNS["REGIMETRIBUTARIOCSV"]:
+        raise LayoutDriftError(
+            f"Layout drift in {utf8_file.name}: expected header {COLUMNS['REGIMETRIBUTARIOCSV']}, got {first_row}"
+        )
+    return "standard"
+
+
 def check_layout(utf8_file: Path, file_type: str) -> None:
     """Verify the CSV's first record matches the expected layout.
 
-    RFB cadastral CSVs are headerless and ECF CSVs carry a header row; in both
-    cases Polars binds ``COLUMNS[file_type]`` by position. Validate ECF header names
-    and order before binding. Headerless files can only be checked for width.
+    Validate the header order for both ECF layouts before binding columns.
+    Headerless cadastral files can only be checked for width.
 
     A real CSV parser is used (csv.reader with the file type's delimiter)
     instead of a naive split so quoted-field edge cases don't false-positive.
     """
+    if file_type == "REGIMETRIBUTARIOCSV":
+        _detect_ecf_layout(utf8_file)
+        return
+
     expected = len(COLUMNS[file_type])
     delimiter = _csv_separator(file_type)
-    with open(utf8_file, encoding="utf-8-sig", newline="") as f:
+    with open(utf8_file, encoding="utf-8", newline="") as f:
         reader = csv.reader(f, delimiter=delimiter)
         try:
             first_row = next(reader)
@@ -60,15 +104,6 @@ def check_layout(utf8_file: Path, file_type: str) -> None:
             f"Receita Federal may have changed the file layout - update "
             f"COLUMNS[{file_type!r}] in file_types.py before re-running."
         )
-
-    if file_type in _HEADER_UTF8_FILE_TYPES:
-        _check_ecf_header(first_row, utf8_file)
-
-
-def _check_ecf_header(header: list[str], source: Path) -> None:
-    expected = COLUMNS["REGIMETRIBUTARIOCSV"]
-    if [field.strip().lower() for field in header] != expected:
-        raise LayoutDriftError(f"Layout drift in {source.name}: expected header {expected}, got {header}")
 
 
 def convert_encoding(file_path: Path) -> Path:
@@ -117,7 +152,15 @@ def process_file(
     utf8_file = file_path if has_header else convert_encoding(file_path)
 
     try:
-        check_layout(utf8_file, file_type)
+        if file_type == "REGIMETRIBUTARIOCSV":
+            ecf_layout = _detect_ecf_layout(utf8_file)
+            if ecf_layout is None:
+                return
+            if ecf_layout == "detailed":
+                yield from _process_detailed_ecf_file(utf8_file, batch_size=batch_size, typed=typed)
+                return
+        else:
+            check_layout(utf8_file, file_type)
 
         try:
             reader = pl.read_csv_batched(
@@ -128,7 +171,7 @@ def process_file(
                 encoding="utf8",
                 infer_schema_length=0,
                 null_values=[""],
-                ignore_errors=True,
+                ignore_errors=not has_header,
                 low_memory=False,
                 batch_size=batch_size,
             )
@@ -147,6 +190,64 @@ def process_file(
     finally:
         if not has_header:
             utf8_file.unlink(missing_ok=True)
+
+
+def _process_detailed_ecf_file(
+    utf8_file: Path, batch_size: int = 50000, typed: bool = False
+) -> Generator[tuple[pl.DataFrame, str, list[str]], None, None]:
+    """Process a 12-column pipe-delimited Imunes e Isentas ECF CSV.
+
+    Each row in this layout represents one individual ECF filing (with
+    ``dt_ini``/``dt_fin`` and ``sit_especial``) and carries no pre-aggregated
+    filing count. Rows are normalized and grouped by the ``regimes_tributarios``
+    composite key ``(ano, cnpj, cnpj_basico, cnpj_da_scp, forma_de_tributacao)``
+    so ``quantidade_de_escrituracoes`` reflects the number of filings per entity,
+    SCP, tax regime, and year — matching the 5-column aggregated ECF files.
+    """
+    file_type = "REGIMETRIBUTARIOCSV"
+    table_name = FILE_MAPPINGS[file_type]
+    output_columns = _output_columns(file_type)
+
+    # quote_char=None because pipe-delimited razao_social values contain
+    # unescaped/unbalanced double quotes in published RFB files.
+    df = pl.read_csv(
+        utf8_file,
+        separator="|",
+        has_header=True,
+        new_columns=ECF_DETAILED_COLUMNS,
+        quote_char=None,
+        encoding="utf8",
+        infer_schema_length=0,
+        null_values=[""],
+        ignore_errors=False,
+        low_memory=False,
+    )
+
+    if df.is_empty():
+        return
+
+    df = df.select(
+        pl.col("f0000_ano").alias("ano"),
+        pl.col("cnpj"),
+        pl.col("cod_scp").alias("cnpj_da_scp"),
+        pl.col("forma_trib").alias("forma_de_tributacao"),
+    )
+    df = _transform_regime_tributario(df)
+    df = (
+        df.group_by(
+            ["ano", "cnpj", "cnpj_basico", "cnpj_da_scp", "forma_de_tributacao"],
+            maintain_order=True,
+        )
+        .agg(pl.len().cast(pl.Utf8).alias("quantidade_de_escrituracoes"))
+        .select(output_columns)
+    )
+
+    for offset in range(0, df.height, batch_size):
+        chunk = df.slice(offset, batch_size)
+        chunk = validate(chunk, file_type)
+        if typed:
+            chunk = apply_typed_casts(chunk, file_type)
+        yield chunk, table_name, output_columns
 
 
 def transform(df: pl.DataFrame, file_type: str) -> pl.DataFrame:
@@ -217,6 +318,8 @@ def _transform_regime_tributario(df: pl.DataFrame) -> pl.DataFrame:
     if "cnpj" in df.columns:
         cleaned_cnpj = pl.col("cnpj").str.strip_chars().str.replace_all(r"[./-]", "").str.to_uppercase()
         df = df.with_columns(cleaned_cnpj.alias("cnpj"))
+        if not df["cnpj"].str.contains(r"^[0-9A-Z]{12}[0-9]{2}$").fill_null(False).all():
+            raise ValueError("Invalid ECF CNPJ: cannot derive company root")
         df = df.with_columns(pl.col("cnpj").str.slice(0, 8).alias("cnpj_basico"))
 
     if "cnpj_da_scp" in df.columns:

@@ -133,6 +133,16 @@ class TestFromEnv:
         assert cfg.base_url == "https://custom.server/webdav"
         assert cfg.share_token == "custom_token"
 
+    def test_ecf_share_token_default_and_override(self) -> None:
+        """ECF_SHARE_TOKEN should default to the RFB ECF share and allow override."""
+        with patch.dict("os.environ", {}, clear=True):
+            default_cfg = Config.from_env()
+        assert default_cfg.ecf_share_token == "MPPfFit7g7zdA8C"
+
+        with patch.dict("os.environ", {"ECF_SHARE_TOKEN": "custom_ecf_token"}, clear=True):
+            custom_cfg = Config.from_env()
+        assert custom_cfg.ecf_share_token == "custom_ecf_token"
+
 
 @pytest.mark.parametrize(
     "name,value",

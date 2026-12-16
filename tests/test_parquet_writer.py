@@ -315,3 +315,85 @@ def test_failed_manifest_replace_preserves_previous_and_can_retry(tmp_path: Path
     assert json.loads((tmp_path / "manifest.json").read_text()) == previous
     result = writer.write_manifest(source_month="2026-08")
     assert json.loads((tmp_path / "manifest.json").read_text()) == result
+
+
+def test_custom_manifest_filename_preserves_monthly_manifest(tmp_path: Path) -> None:
+    monthly = ParquetWriter(tmp_path, source_month="2024-11")
+    monthly.write_batch(pl.DataFrame({"codigo": ["01"]}), "cnaes")
+    monthly.close()
+    monthly_manifest = monthly.write_manifest(source_month="2024-11")
+
+    ecf = ParquetWriter(tmp_path, source_month="regimes-tributarios@abc123")
+    ecf.write_batch(
+        pl.DataFrame(
+            {
+                "ano": ["2024"],
+                "cnpj": ["00000001000100"],
+                "cnpj_basico": ["00000001"],
+                "cnpj_da_scp": ["0"],
+                "forma_de_tributacao": ["LUCRO REAL"],
+                "quantidade_de_escrituracoes": ["1"],
+            }
+        ),
+        "regimes_tributarios",
+    )
+    ecf.close()
+    ecf_manifest = ecf.write_manifest(source_month="regimes-tributarios@abc123", filename="manifest-ecf.json")
+
+    assert json.loads((tmp_path / "manifest.json").read_text()) == monthly_manifest
+    assert json.loads((tmp_path / "manifest-ecf.json").read_text()) == ecf_manifest
+    assert ecf.table_provenance("regimes_tributarios")["cnpj.sourceMonth"] == "regimes-tributarios@abc123"
+
+
+@pytest.mark.parametrize("typed", [True, False])
+def test_ecf_deduplicates_across_batches_without_collapsing_different_forms_or_scps(
+    tmp_path: Path, typed: bool
+) -> None:
+    writer = ParquetWriter(tmp_path, source_month="regimes-tributarios@abc123", typed=typed)
+    table = "regimes_tributarios"
+    rows = pl.DataFrame(
+        {
+            "ano": ["2024", "2024", "2024", "2023"],
+            "cnpj": ["00000001000100"] * 4,
+            "cnpj_basico": ["00000001"] * 4,
+            "cnpj_da_scp": ["0", "0", "00000002000100", "0"],
+            "forma_de_tributacao": [
+                "LUCRO REAL/ARBITRADO",
+                "LUCRO REAL",
+                "LUCRO REAL/ARBITRADO",
+                "LUCRO REAL/ARBITRADO",
+            ],
+            "quantidade_de_escrituracoes": ["1", "1", "1", "2"],
+        }
+    )
+    if typed:
+        rows = rows.with_columns(pl.col("ano", "quantidade_de_escrituracoes").cast(pl.Int32))
+    writer.write_batch(rows, table)
+    writer.write_batch(rows.head(1), table)
+    writer.close()
+    path = tmp_path / f"{table}.parquet"
+    assert pl.read_parquet(path).sort(rows.columns).equals(rows.sort(rows.columns))
+    assert writer.stats[table].rows == 4
+    assert writer.stats[table].size_bytes == path.stat().st_size
+    assert writer.table_provenance(table) == writer.provenance
+
+    previous = path.read_bytes()
+    writer = ParquetWriter(tmp_path, source_month="regimes-tributarios@new", typed=typed)
+    writer.write_batch(rows, table)
+    writer.write_batch(
+        rows.head(1).with_columns(pl.lit(5 if typed else "5").alias("quantidade_de_escrituracoes")), table
+    )
+    with pytest.raises(ValueError, match="Conflicting ECF"):
+        writer.close()
+    assert path.read_bytes() == previous
+
+
+def test_ecf_missing_year_cannot_replace_published_table(tmp_path: Path) -> None:
+    table = "regimes_tributarios"
+    path = tmp_path / f"{table}.parquet"
+    path.write_bytes(b"previous")
+    writer = ParquetWriter(tmp_path, source_month="regimes-tributarios@new")
+    writer.write_batch(pl.DataFrame({"ano": [None]}, schema={"ano": pl.String}), table)
+    with pytest.raises(ValueError, match="Missing ECF tax year"):
+        writer.close()
+    assert path.read_bytes() == b"previous"

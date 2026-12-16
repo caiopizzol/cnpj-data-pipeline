@@ -137,10 +137,52 @@ class ParquetWriter:
         del self._writers[table_name]
 
         path = self.output_dir / f"{table_name}.parquet"
-        (self.output_dir / f"{table_name}.parquet.partial").replace(path)
+        partial = self.output_dir / f"{table_name}.parquet.partial"
+        if table_name == "regimes_tributarios":
+            self.stats[table_name].rows = self._deduplicate_ecf(partial)
+        partial.replace(path)
         self.stats[table_name].size_bytes = path.stat().st_size
         self.stats[table_name].file = path.name
         return path
+
+    def _deduplicate_ecf(self, partial: Path) -> int:
+        """Reconcile mixed regimes repeated across ZIPs before publishing the table."""
+        # Year belongs to the primary key, so only one tax year needs to fit in memory.
+        source = pl.scan_parquet(partial)
+        years = source.select(pl.col("ano").unique().sort()).collect()["ano"]
+        if years.null_count():
+            raise ValueError("Missing ECF tax year")
+        keys = ["ano", "cnpj", "cnpj_da_scp", "forma_de_tributacao"]
+        staged = partial.with_suffix(".dedup.partial")
+        rows = 0
+        with pq.ParquetFile(partial) as original:
+            schema = original.schema_arrow
+        try:
+            with pq.ParquetWriter(staged, schema, compression=COMPRESSION) as writer:
+                writer.add_key_value_metadata(self.provenance)
+                for year in years:
+                    batch = source.filter(pl.col("ano") == year).unique(maintain_order=True).collect()
+                    if any(batch.null_count().row(0)):
+                        raise ValueError(f"Missing required ECF value in {year}")
+                    if batch.select(keys).is_duplicated().any():
+                        raise ValueError(f"Conflicting ECF records for the same key in {year}")
+                    writer.write_table(batch.to_arrow(), row_group_size=ROW_GROUP_SIZE)
+                    rows += batch.height
+            staged.replace(partial)
+        finally:
+            staged.unlink(missing_ok=True)
+        return rows
+
+    def table_provenance(self, table_name: str) -> dict[str, str]:
+        """Read stored ``cnpj.*`` provenance metadata from an existing Parquet table."""
+        path = self.output_dir / f"{table_name}.parquet"
+        with pq.ParquetFile(path) as existing:
+            metadata = existing.metadata.metadata or {}
+        return {
+            key: metadata[key.encode()].decode("utf-8", errors="replace")
+            for key in self.provenance
+            if key.encode() in metadata
+        }
 
     def include_existing_table(self, table_name: str) -> None:
         """Include a resumed table in the manifest, validating its Parquet footer."""
@@ -174,14 +216,17 @@ class ParquetWriter:
         for table_name in list(self._writers.keys()):
             self.flush_table(table_name)
 
-    def write_manifest(self, source_month: str | None = None) -> Manifest:
-        """Write manifest.json with export metadata.
+    def write_manifest(self, source_month: str | None = None, filename: str = "manifest.json") -> Manifest:
+        """Write a manifest JSON file with export metadata.
 
         Args:
-            source_month: The Receita Federal directory the data came from
-                (e.g. "2024-11"). Recorded in the manifest so downstream
-                consumers can detect when a new month landed without
+            source_month: The Receita Federal directory or versioned dataset
+                identifier the data came from (e.g. "2024-11"). Recorded in
+                the manifest so downstream consumers can detect updates without
                 cross-referencing the original ZIP listing.
+            filename: Manifest filename inside ``output_dir``. Monthly exports
+                use ``manifest.json``; ECF exports use an isolated filename so
+                they do not overwrite the monthly manifest.
         """
         manifest: Manifest = {
             "exportedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
@@ -203,7 +248,7 @@ class ParquetWriter:
                 "file": stats.file,
             }
 
-        manifest_path = self.output_dir / "manifest.json"
+        manifest_path = self.output_dir / filename
         temporary_path = manifest_path.with_suffix(".json.tmp")
         try:
             temporary_path.write_text(json.dumps(manifest, indent=2))

@@ -3,6 +3,8 @@
 import io
 import logging
 import time
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 
 import polars as pl
@@ -10,6 +12,26 @@ import psycopg2
 from psycopg2.extensions import connection, cursor
 
 logger = logging.getLogger(__name__)
+
+# Scoped DDL for upgrading an already bootstrapped cadastral database when
+# --ecf runs, without replaying CREATE INDEX IF NOT EXISTS on cadastral tables
+# (which requires table ownership in PostgreSQL). Kept in sync with initial.sql.
+ECF_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS regimes_tributarios (
+    ano INTEGER NOT NULL,
+    cnpj VARCHAR(14) NOT NULL,
+    cnpj_basico VARCHAR(8) NOT NULL,
+    cnpj_da_scp VARCHAR(14) NOT NULL,
+    forma_de_tributacao TEXT NOT NULL,
+    quantidade_de_escrituracoes INTEGER NOT NULL,
+    data_criacao TIMESTAMP DEFAULT NOW() NOT NULL,
+    data_atualizacao TIMESTAMP DEFAULT NOW() NOT NULL,
+    PRIMARY KEY (ano, cnpj, cnpj_da_scp, forma_de_tributacao)
+);
+
+CREATE INDEX IF NOT EXISTS idx_regimes_tributarios_cnpj_basico ON regimes_tributarios(cnpj_basico);
+CREATE INDEX IF NOT EXISTS idx_regimes_tributarios_ano ON regimes_tributarios(ano);
+"""
 
 
 class Database:
@@ -50,21 +72,40 @@ class Database:
             self.conn.close()
             self.conn = None
 
-    def ensure_schema(self):
-        """Apply initial.sql if the processed_files sentinel table is absent.
+    def ensure_schema(self, *, include_ecf: bool = False) -> None:
+        """Bootstrap missing schema objects without replaying cadastral DDL.
 
-        Lets the published Docker image target a fresh managed Postgres
-        (Railway, RDS, etc.) without a separate init step.
+        On a fresh database (no ``processed_files`` table), applies all of
+        ``initial.sql``. On an already bootstrapped database, monthly runs
+        return immediately; ``--ecf`` runs (``include_ecf=True``) create only
+        the ``regimes_tributarios`` table and its indexes when absent so a
+        loader role that does not own cadastral tables is never blocked by
+        replaying ``CREATE INDEX IF NOT EXISTS`` on cadastral tables.
         """
         conn = self.connect()
         try:
             with conn.cursor() as cur:
-                cur.execute("SELECT to_regclass('processed_files')")
-                row = cur.fetchone()
-                if row is None:
-                    raise RuntimeError("Schema query returned no row")
-                if row[0] is not None:
-                    return
+                if include_ecf:
+                    cur.execute("SELECT to_regclass('processed_files'), to_regclass('regimes_tributarios')")
+                    row = cur.fetchone()
+                    if row is None:
+                        raise RuntimeError("Schema query returned no row")
+                    has_processed = row[0] is not None
+                    has_ecf = row[1] is not None
+                    if has_processed and has_ecf:
+                        return
+                    if has_processed:
+                        cur.execute(ECF_SCHEMA_SQL)
+                        conn.commit()
+                        logger.info("Applied ECF schema (regimes_tributarios)")
+                        return
+                else:
+                    cur.execute("SELECT to_regclass('processed_files')")
+                    row = cur.fetchone()
+                    if row is None:
+                        raise RuntimeError("Schema query returned no row")
+                    if row[0] is not None:
+                        return
 
                 sql_path = Path(__file__).parent / "initial.sql"
                 cur.execute(sql_path.read_text())
@@ -73,6 +114,42 @@ class Database:
         except Exception:
             conn.rollback()
             raise
+
+    @contextmanager
+    def ecf_snapshot(self, prefix: str, directory: str, files: list[str], *, replace: bool) -> Generator[None]:
+        """Publish all filings and their completion markers in one transaction."""
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute("CREATE TEMP TABLE ecf_stage (LIKE regimes_tributarios INCLUDING DEFAULTS) ON COMMIT DROP")
+            yield
+
+            # A correction can change the primary key. Remove obsolete keys even
+            # in the default mode, keeping the previous snapshot readable until commit.
+            if replace:
+                cur.execute("TRUNCATE TABLE regimes_tributarios")
+            else:
+                cur.execute("LOCK TABLE regimes_tributarios IN SHARE ROW EXCLUSIVE MODE")
+                cur.execute("DELETE FROM regimes_tributarios")
+
+            # DISTINCT collapses exact copies across archives. Different counts
+            # for one key violate the target PK and roll back the entire release.
+            cur.execute(
+                """INSERT INTO regimes_tributarios
+                       (ano, cnpj, cnpj_basico, cnpj_da_scp, forma_de_tributacao, quantidade_de_escrituracoes)
+                   SELECT DISTINCT ano, cnpj, cnpj_basico, cnpj_da_scp, forma_de_tributacao, quantidade_de_escrituracoes
+                   FROM ecf_stage"""
+            )
+            cur.execute(
+                "DELETE FROM processed_files WHERE directory = %s OR directory LIKE %s",
+                (prefix, prefix + "@%"),
+            )
+            cur.executemany(
+                "INSERT INTO processed_files (directory, filename) VALUES (%s, %s)",
+                [(directory, filename) for filename in files],
+            )
+
+    def stage_ecf_batch(self, df: pl.DataFrame, columns: list[str]) -> None:
+        with self.connect().cursor() as cur:
+            self._copy_dataframe(cur, df, "ecf_stage", columns)
 
     def get_processed_files(self, directory: str) -> set[str]:
         """Get all processed filenames for a directory."""
