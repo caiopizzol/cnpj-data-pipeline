@@ -69,10 +69,33 @@ def _detect_ecf_layout(utf8_file: Path) -> Literal["standard", "detailed"] | Non
     return "standard"
 
 
-def _check_records(lines: Iterable[str], path: Path, file_type: str, *, detailed: bool = False) -> None:
+def _check_quotes(raw: str, row: list[str]) -> None:
+    """Reject bare quotes that csv.reader accepts but can shift Polars batch boundaries."""
+    start = 0
+    for field in row:
+        if raw.startswith('"', start):
+            start += 2 + field.count('"')
+        elif '"' in field:
+            raise csv.Error("quote in unquoted field")
+        start += len(field) + 1
+
+
+def _check_records(
+    lines: Iterable[str], path: Path, file_type: str, *, detailed: bool = False, destination: TextIO | None = None
+) -> None:
+    raw: list[str] = []
+
+    def record_lines() -> Iterator[str]:
+        for line in lines:
+            if destination is not None:
+                destination.write(line)
+            raw.append(line)
+            yield line
+
     expected = len(ECF_DETAILED_COLUMNS if detailed else COLUMNS[file_type])
+    is_ecf = file_type == "REGIMETRIBUTARIOCSV"
     reader = csv.reader(
-        lines,
+        record_lines(),
         delimiter="|" if detailed else _csv_separator(file_type),
         quotechar=None if detailed else '"',
         strict=True,
@@ -80,11 +103,16 @@ def _check_records(lines: Iterable[str], path: Path, file_type: str, *, detailed
     record = 1
     try:
         for row in reader:
+            if is_ecf and raw[-1].endswith("\r"):
+                raise csv.Error("ECF records must end with LF or CRLF")
             if len(row) != expected:
                 raise LayoutDriftError(
                     f"Layout drift in {path.name} ({file_type}), record {record}: "
                     f"expected {expected} columns, got {len(row)}."
                 )
+            if not detailed and '"' in "".join(row):
+                _check_quotes("".join(raw), row)
+            raw.clear()
             record += 1
     except csv.Error as exc:
         raise LayoutDriftError(f"Layout drift in {path.name} ({file_type}), record {record}: {exc}") from exc
@@ -98,12 +126,6 @@ def check_layout(utf8_file: Path, file_type: str) -> Literal["standard", "detail
     return layout
 
 
-def _copy_lines(source: TextIO, destination: TextIO) -> Iterator[str]:
-    for line in source:
-        destination.write(line)
-        yield line
-
-
 def convert_encoding(file_path: Path, file_type: str | None = None) -> Path:
     """Validate monthly records during conversion, avoiding another pass over the file."""
     fd, tmp_path = tempfile.mkstemp(suffix=".utf8.csv")
@@ -114,7 +136,7 @@ def convert_encoding(file_path: Path, file_type: str | None = None) -> Path:
             if file_type is None:
                 outfile.writelines(infile)
             else:
-                _check_records(_copy_lines(infile, outfile), file_path, file_type)
+                _check_records(infile, file_path, file_type, destination=outfile)
     except BaseException:
         utf8_file.unlink(missing_ok=True)
         raise
