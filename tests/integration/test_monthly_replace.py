@@ -17,7 +17,7 @@ def source_files() -> dict[str, dict[str, str]]:
 
 
 @pytest.mark.parametrize("workers", [1, 2])
-@pytest.mark.parametrize("failure", ["unavailable", "malformed", "wrong_table", "copy_rejected"])
+@pytest.mark.parametrize("failure", ["unavailable", "malformed", "wrong_table", "copy_rejected", "short_second_row"])
 def test_replace_waits_for_a_valid_batch(
     workers: int,
     failure: str,
@@ -48,6 +48,8 @@ def test_replace_waits_for_a_valid_batch(
     valid = archive["1.EMPRECSV.csv"]
     if failure == "unavailable":
         offline.set()
+    elif failure == "short_second_row":
+        archive["1.EMPRECSV.csv"] = valid + "00000006;Incomplete\n"
     elif failure == "wrong_table":
         archive.clear()
         archive["CNAECSV.csv"] = '"0111301";"New activity"\n'

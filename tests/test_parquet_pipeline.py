@@ -245,3 +245,33 @@ def test_new_shard_refreshes_only_its_table(
                 assert "missing archives: Empresas1.zip" in caplog.text
         assert downloads == []
         assert (path.read_bytes(), manifest.read_bytes()) == previous
+
+
+def test_short_second_record_never_publishes_a_table(
+    source_files: dict[str, dict[str, str]],
+    source_server: tuple[str, Event, list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    url, _, _ = source_server
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    source_files["Empresas0.zip"]["0.EMPRECSV.csv"] += "00000006;Incomplete\n"
+    monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--month", "2024-01"])
+    output = tmp_path / "output"
+    cfg = Config(
+        database_url="",
+        base_url=url,
+        share_token="test",
+        temp_dir=str(tmp_path / "downloads"),
+        output_format="parquet",
+        parquet_output_dir=str(output),
+    )
+    with pytest.raises(SystemExit) as error:
+        main(cfg)
+    assert error.value.code == 1
+    assert "0.EMPRECSV.csv" in caplog.text
+    assert "record 2" in caplog.text
+    assert not (output / "empresas.parquet").exists()
+    assert not (output / "manifest.json").exists()

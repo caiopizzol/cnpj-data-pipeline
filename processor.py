@@ -5,10 +5,10 @@ import hashlib
 import logging
 import os
 import tempfile
-from collections.abc import Generator
+from collections.abc import Generator, Iterable, Iterator
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TextIO
 
 import polars as pl
 
@@ -69,48 +69,75 @@ def _detect_ecf_layout(utf8_file: Path) -> Literal["standard", "detailed"] | Non
     return "standard"
 
 
-def check_layout(utf8_file: Path, file_type: str) -> None:
-    """Verify the CSV's first record matches the expected layout.
-
-    Validate the header order for both ECF layouts before binding columns.
-    Headerless cadastral files can only be checked for width.
-
-    A real CSV parser is used (csv.reader with the file type's delimiter)
-    instead of a naive split so quoted-field edge cases don't false-positive.
-    """
-    if file_type == "REGIMETRIBUTARIOCSV":
-        _detect_ecf_layout(utf8_file)
-        return
-
-    expected = len(COLUMNS[file_type])
-    delimiter = _csv_separator(file_type)
-    with open(utf8_file, encoding="utf-8", newline="") as f:
-        reader = csv.reader(f, delimiter=delimiter)
-        try:
-            first_row = next(reader)
-        except StopIteration:
-            return
-    actual = len(first_row)
-    if actual != expected:
-        raise LayoutDriftError(
-            f"Layout drift in {utf8_file.name} ({file_type}): "
-            f"expected {expected} columns, got {actual}. "
-            f"Receita Federal may have changed the file layout - update "
-            f"COLUMNS[{file_type!r}] in file_types.py before re-running."
-        )
+def _check_quotes(raw: str, row: list[str]) -> None:
+    """Reject bare quotes that csv.reader accepts but can shift Polars batch boundaries."""
+    start = 0
+    for field in row:
+        if raw.startswith('"', start):
+            start += 2 + field.count('"')
+        elif '"' in field:
+            raise csv.Error("quote in unquoted field")
+        start += len(field) + 1
 
 
-def convert_encoding(file_path: Path) -> Path:
-    """Convert ISO-8859-1 to UTF-8. Returns path to converted file."""
+def _check_records(
+    lines: Iterable[str], path: Path, file_type: str, *, detailed: bool = False, destination: TextIO | None = None
+) -> None:
+    raw: list[str] = []
+
+    def record_lines() -> Iterator[str]:
+        for line in lines:
+            if destination is not None:
+                destination.write(line)
+            raw.append(line)
+            yield line
+
+    expected = len(ECF_DETAILED_COLUMNS if detailed else COLUMNS[file_type])
+    is_ecf = file_type == "REGIMETRIBUTARIOCSV"
+    reader = csv.reader(
+        record_lines(),
+        delimiter="|" if detailed else _csv_separator(file_type),
+        quotechar=None if detailed else '"',
+        strict=True,
+    )
+    record = 1
+    try:
+        for row in reader:
+            if is_ecf and raw[-1].endswith("\r"):
+                raise csv.Error("ECF records must end with LF or CRLF")
+            if len(row) != expected:
+                raise LayoutDriftError(
+                    f"Layout drift in {path.name} ({file_type}), record {record}: "
+                    f"expected {expected} columns, got {len(row)}."
+                )
+            if not detailed and '"' in "".join(row):
+                _check_quotes("".join(raw), row)
+            raw.clear()
+            record += 1
+    except csv.Error as exc:
+        raise LayoutDriftError(f"Layout drift in {path.name} ({file_type}), record {record}: {exc}") from exc
+
+
+def check_layout(utf8_file: Path, file_type: str) -> Literal["standard", "detailed"] | None:
+    """Validate the header and every logical CSV record before loading any batch."""
+    layout = _detect_ecf_layout(utf8_file) if file_type == "REGIMETRIBUTARIOCSV" else None
+    with open(utf8_file, encoding="utf-8-sig", newline="") as source:
+        _check_records(source, utf8_file, file_type, detailed=layout == "detailed")
+    return layout
+
+
+def convert_encoding(file_path: Path, file_type: str | None = None) -> Path:
+    """Validate monthly records during conversion, avoiding another pass over the file."""
     fd, tmp_path = tempfile.mkstemp(suffix=".utf8.csv")
     os.close(fd)
     utf8_file = Path(tmp_path)
     try:
-        with open(file_path, "r", encoding="ISO-8859-1") as infile:
-            with open(utf8_file, "w", encoding="UTF-8") as outfile:
-                for chunk in iter(lambda: infile.read(50 * 1024 * 1024), ""):
-                    outfile.write(chunk)
-    except Exception:
+        with open(file_path, encoding="ISO-8859-1") as infile, open(utf8_file, "w", encoding="UTF-8") as outfile:
+            if file_type is None:
+                outfile.writelines(infile)
+            else:
+                _check_records(infile, file_path, file_type, destination=outfile)
+    except BaseException:
         utf8_file.unlink(missing_ok=True)
         raise
     return utf8_file
@@ -142,18 +169,16 @@ def process_file(
     has_header = file_type in _HEADER_UTF8_FILE_TYPES
     separator = _csv_separator(file_type)
 
-    utf8_file = file_path if has_header else convert_encoding(file_path)
+    utf8_file = file_path if has_header else convert_encoding(file_path, file_type)
 
     try:
         if file_type == "REGIMETRIBUTARIOCSV":
-            ecf_layout = _detect_ecf_layout(utf8_file)
+            ecf_layout = check_layout(utf8_file, file_type)
             if ecf_layout is None:
                 return
             if ecf_layout == "detailed":
                 yield from _process_detailed_ecf_file(utf8_file, batch_size=batch_size, typed=typed)
                 return
-        else:
-            check_layout(utf8_file, file_type)
 
         try:
             reader = pl.read_csv_batched(
@@ -164,7 +189,7 @@ def process_file(
                 encoding="utf8",
                 infer_schema_length=0,
                 null_values=[""],
-                ignore_errors=not has_header,
+                ignore_errors=False,
                 low_memory=False,
                 batch_size=batch_size,
             )

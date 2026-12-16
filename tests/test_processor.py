@@ -1113,3 +1113,68 @@ def test_ecf_rejects_short_company_identifier_before_deriving_root(tmp_path: Pat
     )
     with pytest.raises(ValueError, match="Invalid ECF CNPJ"):
         next(process_file(path))
+
+
+@pytest.mark.parametrize(
+    ("invalid", "reason"),
+    [
+        ("00000006;Incomplete", "expected 7 columns, got 2"),
+        ("00000006;Extra;1;2;3;4;5;6", "expected 7 columns, got 8"),
+        ('00000006;"Open;1;2;3;4;5', "unexpected end"),
+        ('00000006;"Bad"x;1;2;3;4;5', "expected after"),
+        ('00000006;Bad"x;1;2;3;4;5', "quote in unquoted field"),
+        ('00000006;Bad"x";1;2;3;4;5', "quote in unquoted field"),
+    ],
+)
+def test_rejects_later_structural_errors_before_yielding(tmp_path: Path, invalid: str, reason: str) -> None:
+    path = tmp_path / "0.EMPRECSV.csv"
+    good = '00000001;"Açúcar; ""Brasil""\nLtda";2062;49;10,00;03;\n'
+    path.write_text(good * 100 + invalid, encoding="iso-8859-1")
+    with pytest.raises(LayoutDriftError) as exc:
+        next(process_file(path, batch_size=1))
+    assert path.name in str(exc.value)
+    assert "record 101" in str(exc.value)
+    assert reason in str(exc.value)
+
+
+def test_quoted_delimiters_multiline_names_and_trailing_empty_fields(tmp_path: Path) -> None:
+    path = tmp_path / "0.EMPRECSV.csv"
+    path.write_text('00000001;"Açúcar; ""Brasil""\nLtda";2062;49;10,00;03;\n', encoding="iso-8859-1")
+    frame, _, _ = next(process_file(path))
+    assert frame["razao_social"].to_list() == ['Açúcar; "Brasil"\nLtda']
+    assert frame["ente_federativo_responsavel"].to_list() == [None]
+
+
+@pytest.mark.parametrize("detailed", [False, True])
+def test_rejects_short_ecf_records_after_valid_header(tmp_path: Path, detailed: bool) -> None:
+    from file_types import COLUMNS, ECF_DETAILED_COLUMNS
+
+    path = tmp_path / "Lucro Real.csv"
+    fields = ECF_DETAILED_COLUMNS if detailed else COLUMNS["REGIMETRIBUTARIOCSV"]
+    delimiter = "|" if detailed else ","
+    path.write_text(delimiter.join(fields) + "\n" + delimiter.join(["2024", "11111111000111"]), encoding="utf-8-sig")
+    with pytest.raises(LayoutDriftError, match="record 2"):
+        next(process_file(path))
+
+
+@pytest.mark.parametrize("name", ["REGIMETRIBUTARIOCSV.csv", "imunes-e-isentas-2025.csv"])
+def test_ecf_rejects_a_header_ending_that_would_swallow_the_first_filing(tmp_path: Path, name: str) -> None:
+    path = tmp_path / name
+    source = (Path(__file__).parent / "fixtures" / name).read_text(encoding="utf-8")
+    path.write_bytes(source.replace("\n", "\r", 1).encode())
+    with pytest.raises(LayoutDriftError, match="record 1.*LF or CRLF"):
+        next(process_file(path))
+
+
+def test_standard_ecf_validates_quotes_across_physical_lines(tmp_path: Path) -> None:
+    path = tmp_path / "Lucro Real.csv"
+    valid = (
+        "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\r\n"
+        '2024,11111111000111,0,"LUCRO, ""REAL""\r\nBRASIL",1\r\n'
+    )
+    path.write_bytes(valid.encode())
+    frame, _, _ = next(process_file(path))
+    assert frame["forma_de_tributacao"].to_list() == ['LUCRO, "REAL"\r\nBRASIL']
+    path.write_bytes((valid + '2024,22222222000122,0,LUCRO"REAL,1\r\n').encode())
+    with pytest.raises(LayoutDriftError, match="record 3.*quote in unquoted field"):
+        next(process_file(path))
