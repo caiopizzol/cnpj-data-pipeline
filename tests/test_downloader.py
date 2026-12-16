@@ -731,6 +731,27 @@ class TestCleanup:
 class TestCachedDownload:
     """Test caching behavior when keep_files is enabled."""
 
+    @pytest.mark.parametrize("filename", ["2024-03.Cnaes.zip", "Cnaes.zip.2024-03.part"])
+    def test_missing_remote_version_invalidates_versioned_monthly_download(
+        self, config: Config, tmp_path: Path, filename: str
+    ) -> None:
+        cached = tmp_path / filename
+        cached.write_bytes(_create_test_zip(tmp_path, {"CNAECSV.csv": "old"}))
+        version = tmp_path / f"{filename}.version"
+        version.write_text("v1")
+        body = _create_test_zip(tmp_path, {"CNAECSV.csv": "new"})
+        get = _ScriptedGet([_ScriptedResponse([body], {"Content-Length": str(len(body))})])
+        downloader = Downloader(replace(config, keep_files=True))
+        with (
+            patch("requests.request", return_value=MagicMock(content=_webdav_xml(["/2024-03/Cnaes.zip"]))),
+            patch("requests.get", get),
+        ):
+            downloader.get_directory_files("2024-03")
+            paths = downloader.download_file("2024-03", "Cnaes.zip")
+        assert paths[0].read_text() == "new"
+        assert "Range" not in get.calls[0]["headers"]
+        assert not version.exists()
+
     def test_uses_cached_zip_when_valid(self, tmp_path: Path) -> None:
         """Test that existing valid ZIP is reused instead of downloading."""
         config = Config(
@@ -1962,6 +1983,8 @@ class TestEcfRootDownload:
         assert metadata[0].version_token == "2ced98cf53ced66897c6490c50a46d55"
         assert metadata[1].version_token == "weak-etag-1"
         assert metadata[2].version_token == "Fri, 13 Mar 2026 19:05:44 GMT|66389"
+        assert dict(ecf_downloader.listed_versions("")) == {file.name: file.version_token for file in metadata}
+        assert dict(ecf_downloader.listed_versions("2024-01")) == {}
         assert RemoteFile(name="plain.zip").version_token == ""
 
     def test_root_download_extracts_and_parses_current_imunes_e_isentas_layout(self, config: Config) -> None:

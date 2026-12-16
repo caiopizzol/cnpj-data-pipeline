@@ -164,3 +164,84 @@ def test_retry_runs_failed_post_file_command_without_reloading_table(
         msgspec.json.decode((output / "manifest.json").read_bytes(), type=Manifest)["tables"]
         == msgspec.json.decode(previous_output["manifest.json"], type=Manifest)["tables"]
     )
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_new_shard_refreshes_only_its_table(
+    source_server: tuple[str, Event, list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    workers: int,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from unittest.mock import patch
+
+    from downloader import RemoteFile
+
+    url, failure, downloads = source_server
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--month", "2024-01"])
+    output = tmp_path / "output"
+    cfg = Config(
+        database_url="",
+        base_url=url,
+        share_token="test",
+        temp_dir=str(tmp_path / "downloads"),
+        output_format="parquet",
+        parquet_output_dir=str(output),
+        process_workers=workers,
+        retry_attempts=1,
+    )
+    with patch("main.Downloader.get_directory_files", return_value=["Cnaes.zip", "Empresas0.zip"]):
+        main(cfg)
+    path = output / "empresas.parquet"
+    manifest = output / "manifest.json"
+    previous = path.read_bytes(), manifest.read_bytes()
+    assert pl.read_parquet(path).height == 1
+
+    failure.set()
+    with pytest.raises(SystemExit) as error:
+        main(cfg)
+    assert error.value.code == 1
+    assert (path.read_bytes(), manifest.read_bytes()) == previous
+    failure.clear()
+    downloads.clear()
+    main(cfg)
+    shards = ["/2024-01/Empresas0.zip", "/2024-01/Empresas1.zip"]
+    assert sorted(downloads) == shards
+    assert sorted(pl.read_parquet(path)["cnpj_basico"].to_list()) == ["00000001", "00000002"]
+    assert msgspec.json.decode(manifest.read_bytes(), type=Manifest)["tables"]["empresas"]["rows"] == 2
+    downloads.clear()
+    main(cfg)
+    assert downloads == []
+
+    def revised(file: RemoteFile) -> str:
+        return "v2" if file.name == "Empresas1.zip" else ""
+
+    with patch.object(RemoteFile, "version_token", new=property(revised)):
+        main(cfg)
+        assert sorted(downloads) == shards
+        downloads.clear()
+        main(cfg)
+        assert downloads == []
+
+    previous = path.read_bytes(), manifest.read_bytes()
+    for listing in (
+        ["Cnaes.zip", "Empresas0.zip"],
+        ["Cnaes.zip"],
+        ["Cnaes.zip", "Empresas0.zip", "Empresas1.zip", "Empresas0.zip"],
+        [],
+        ["unknown.zip"],
+    ):
+        caplog.clear()
+        with patch("main.Downloader.get_directory_files", return_value=listing), pytest.raises(SystemExit) as error:
+            main(cfg)
+        assert error.value.code == 1
+        if listing in (["Cnaes.zip", "Empresas0.zip"], ["Cnaes.zip"]):
+            assert "empresas.parquet" in caplog.text
+            assert "fresh output directory" in caplog.text
+            if "Empresas0.zip" in listing:
+                assert "missing archives: Empresas1.zip" in caplog.text
+        assert downloads == []
+        assert (path.read_bytes(), manifest.read_bytes()) == previous

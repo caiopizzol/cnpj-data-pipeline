@@ -939,6 +939,7 @@ class TestPreTruncation:
 
 def create_existing_export(output: Path) -> None:
     writer = ParquetWriter(output, source_month="2024-01")
+    writer.set_sources("cnaes", {"Cnaes.zip": ""})
     writer.write_batch(pl.DataFrame({"codigo": ["0111301"], "descricao": ["Arroz"]}), "cnaes")
     writer.close()
 

@@ -224,6 +224,12 @@ class Downloader:
 
         return files
 
+    def listed_versions(self, directory: str) -> Iterator[tuple[str, str]]:
+        """Reuse version tokens from the directory listing without a second request."""
+        for (folder, name), version in self._remote_versions.items():
+            if folder == directory:
+                yield name, version
+
     def get_directory_files(self, directory: str = "") -> list[str]:
         """Get list of ZIP files in a directory (or the share root when empty)."""
         return [remote_file.name for remote_file in self.get_directory_file_metadata(directory)]
@@ -298,10 +304,12 @@ class Downloader:
         expected_version = self._remote_versions.get((directory, filename), "")
         archive_type = get_zip_file_type(filename)
         is_ecf = archive_type == "REGIMETRIBUTARIOCSV"
-        bypass_cache = self.force_download or (is_ecf and not expected_version)
         version_path = zip_path.with_name(f"{zip_path.name}.version")
         part_path = zip_path.with_name(f"{filename}.{self._directory_slug(directory)}.part")
         part_version_path = part_path.with_name(f"{part_path.name}.version")
+        bypass_cache = self.force_download or (
+            not expected_version and (is_ecf or version_path.exists() or part_version_path.exists())
+        )
 
         if (
             self.config.keep_files
