@@ -386,3 +386,14 @@ def test_ecf_deduplicates_across_batches_without_collapsing_different_forms_or_s
     with pytest.raises(ValueError, match="Conflicting ECF"):
         writer.close()
     assert path.read_bytes() == previous
+
+
+def test_ecf_missing_year_cannot_replace_published_table(tmp_path: Path) -> None:
+    table = "regimes_tributarios"
+    path = tmp_path / f"{table}.parquet"
+    path.write_bytes(b"previous")
+    writer = ParquetWriter(tmp_path, source_month="regimes-tributarios@new")
+    writer.write_batch(pl.DataFrame({"ano": [None]}, schema={"ano": pl.String}), table)
+    with pytest.raises(ValueError, match="Missing ECF tax year"):
+        writer.close()
+    assert path.read_bytes() == b"previous"

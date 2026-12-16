@@ -23,6 +23,7 @@ from collections.abc import Callable, Generator
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from contextlib import closing, contextmanager
 from pathlib import Path
+from threading import Lock
 from typing import TYPE_CHECKING, TextIO
 
 from tqdm import tqdm
@@ -50,7 +51,8 @@ def ecf_tracking_directory(remote_files: list[RemoteFile]) -> str:
     """Include every filename even when the server omits version metadata."""
     versions = sorted((rf.name, rf.version_token) for rf in remote_files)
     payload = json.dumps(versions, separators=(",", ":")).encode("utf-8")
-    digest = hashlib.sha256(payload).hexdigest()[:12]
+    # Invalidate completion markers written before atomic ECF publication.
+    digest = hashlib.sha256(b"snapshot-v1:" + payload).hexdigest()[:12]
     return f"{ECF_DIRECTORY}@{digest}"
 
 
@@ -288,6 +290,33 @@ def run_parquet(
                 run_post_file_command(parquet_path, command)
 
 
+def run_ecf_postgres(files: list[str], directory: str, downloader: Downloader, db: "Database", config: Config) -> None:
+    # COPY streams cannot overlap on the snapshot connection.
+    copy_lock = Lock()
+
+    def stage_archive(paths: list[Path]) -> None:
+        for path in paths:
+            rows = 0
+            for batch, _, columns in process_file(path, config.batch_size):
+                with copy_lock:
+                    db.stage_ecf_batch(batch, columns)
+                rows += len(batch)
+            if not rows:
+                raise ValueError(f"Empty source: {path.name}")
+            logger.info(f"  {path.name}: {rows:,} rows")
+            if not config.keep_files:
+                path.unlink(missing_ok=True)
+
+    with db.ecf_snapshot(ECF_DIRECTORY, directory, files, replace=config.loading_strategy == "replace"):
+        with closing(downloader.download_archives("", files)) as archives:
+            with ThreadPoolExecutor(max_workers=config.process_workers) as executor:
+                staged = {executor.submit(stage_archive, paths): name for paths, name in archives}
+                for future in staged:
+                    future.result()
+                if sorted(staged.values()) != sorted(files):
+                    raise ValueError("Incomplete ECF download")
+
+
 def run_postgres(
     pending_files: list[str],
     directory: str,
@@ -481,7 +510,12 @@ def main(cfg: Config | None = None) -> None:
                 if missing:
                     raise ValueError(f"Incomplete ECF listing, missing archives: {', '.join(missing)}")
                 if db:
-                    db.prepare_ecf_release(ECF_DIRECTORY, tracking_directory)
+                    if not is_force and db.get_processed_files(tracking_directory) == set(all_files):
+                        logger.info("All files already processed!")
+                        return
+                    run_ecf_postgres(all_files, tracking_directory, downloader, db, config)
+                    logger.info("Done!")
+                    return
 
             if is_parquet:
                 from parquet_writer import ParquetWriter

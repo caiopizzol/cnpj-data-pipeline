@@ -1102,3 +1102,12 @@ class TestLayoutDriftDetection:
 
         assert df["cnpj_basico"].to_list() == ["11111111"]
         assert df["cnpj_da_scp"].to_list() == ["22222222000122"]
+
+
+def test_ecf_rejects_short_company_identifier_before_deriving_root(tmp_path: Path) -> None:
+    path = tmp_path / "Lucro Real.csv"
+    path.write_text(
+        "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n2024,1234567800011,0,LUCRO REAL,1\n"
+    )
+    with pytest.raises(ValueError, match="Invalid ECF CNPJ"):
+        next(process_file(path))
