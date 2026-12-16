@@ -39,3 +39,20 @@ def test_rejects_calls_on_unchecked_dynamic_results(source: str) -> None:
 def test_allows_typed_factories_and_checked_members() -> None:
     assert not list(violations("factory()()"))
     assert not list(violations("member = getattr(handler, name, None)\nif callable(member): member()"))
+
+
+@pytest.mark.parametrize("call, exit_code", [("member()", 1), ("if callable(member): member()", 0)])
+def test_basedpyright_requires_a_guard_for_optional_members(tmp_path: Path, call: str, exit_code: int) -> None:
+    source = tmp_path / "member.py"
+    source.write_text(
+        f"def invoke(handler: object, name: str) -> None:\n    member = getattr(handler, name, None)\n    {call}\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-m", "basedpyright", "--warnings", str(source)],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == exit_code, result.stdout + result.stderr
+    if exit_code:
+        assert "reportOptionalCall" in result.stdout
