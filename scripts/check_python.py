@@ -49,8 +49,17 @@ def written_text(node: ast.expr, values: Bindings) -> str:
             return written_text(left, values) + written_text(right, values)
         case ast.Call(func=ast.Attribute(value=separator, attr="join"), args=[ast.List() | ast.Tuple() as parts]):
             return written_text(separator, values).join(written_text(part, values) for part in parts.elts)
-        case ast.Call(func=ast.Attribute(value=value, attr="strip" | "rstrip" | "lstrip")):
-            return written_text(value, values)
+        case ast.Call(func=ast.Attribute(value=value, attr=("strip" | "rstrip" | "lstrip") as method), args=args):
+            text = written_text(value, values)
+            match args:
+                case [] | [ast.Constant(value=None)]:
+                    chars = None
+                case [ast.Constant(value=str() | bytes()) as literal]:
+                    chars = written_text(literal, values)
+                case _:
+                    return text
+            trim = {"strip": str.strip, "lstrip": str.lstrip, "rstrip": str.rstrip}
+            return trim[method](text, chars)
         case _:
             return ""
 
