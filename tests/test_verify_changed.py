@@ -45,11 +45,12 @@ def test_committed_changes_and_path_named_head(repository: Path) -> None:
         (None, ["verify"]),
         (set[str](), ["check-fast"]),
         ({"README.md", "tests/test_verify_changed.py", "scripts/check_python.py"}, ["check-fast"]),
-        ({"config.py", "downloader.py"}, ["check-fast", "verify-recovery"]),
-        ({"processor.py"}, ["check-fast", "verify-recovery", "verify-parity"]),
+        ({"config.py", "downloader.py"}, ["verify"]),
+        ({"processor.py"}, ["verify"]),
         ({"initial.sql", "processor.py"}, ["verify"]),
         ({"tests/integration/test_report.py"}, ["verify"]),
         ({"tests/test_removed.py"}, ["verify"]),
+        ({"tests/test_data_quality_report.py"}, ["verify"]),
         ({"Dockerfile", "main.py"}, ["verify", "verify-image"]),
         ({"scripts/verify-image.sh"}, ["verify", "verify-image"]),
     ],
@@ -120,3 +121,12 @@ def test_local_image_change_requires_both_reports(repository: Path, base: str) -
         "reports": ["check.xml"],
         "exit_code": 1,
     }
+
+
+def test_every_pipeline_module_runs_the_full_suite() -> None:
+    root = Path(__file__).resolve().parents[1]
+    modules = {path.name for path in root.glob("*.py")}
+    assert {"processor.py", "file_types.py", "downloader.py", "config.py", "parquet_writer.py"} <= modules
+    for module in modules:
+        assert recipes({module}) == ["verify"], module
+        assert recipes({module, "README.md"}) == ["verify"], module

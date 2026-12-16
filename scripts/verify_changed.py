@@ -9,8 +9,6 @@ from xml.etree import ElementTree
 
 REPORTS = {
     "check-fast": "fast.xml",
-    "verify-recovery": "recovery.xml",
-    "verify-parity": "parity.xml",
     "verify": "check.xml",
     "verify-image": "image.xml",
 }
@@ -36,25 +34,19 @@ def changed_paths(base: str) -> set[str] | None:
 def recipes(paths: set[str] | None) -> list[str]:
     if paths is None:
         return ["verify"]
-    selected = {"check-fast"}
+    if IMAGE_INPUTS.intersection(paths):
+        return ["verify", "verify-image"]
     for path in paths:
-        if path in IMAGE_INPUTS:
-            selected.update(("verify", "verify-image"))
-        elif path in {"downloader.py", "config.py"}:
-            selected.add("verify-recovery")
-        elif path in {"processor.py", "file_types.py", "parquet_writer.py"}:
-            selected.update(("verify-recovery", "verify-parity"))
-        elif path in {"scripts/check_python.py", "scripts/check_markdown.py", "markdown-limits.txt"}:
+        if path in {"scripts/check_python.py", "scripts/check_markdown.py", "markdown-limits.txt"}:
             continue
-        elif path.endswith((".md", ".mdx")):
+        if path.endswith((".md", ".mdx")):
             continue
-        elif Path(path).parent == Path("tests") and Path(path).match("test_*.py") and Path(path).is_file():
+        if path == "tests/test_data_quality_report.py":
+            return ["verify"]
+        if Path(path).parent == Path("tests") and Path(path).match("test_*.py") and Path(path).is_file():
             continue
-        else:
-            selected.add("verify")
-    if "verify" in selected:
-        selected.intersection_update({"verify", "verify-image"})
-    return [name for name in REPORTS if name in selected]
+        return ["verify"]
+    return ["check-fast"]
 
 
 def ran_tests(report: Path) -> bool:
