@@ -156,11 +156,12 @@ json.loads(data)()
     assert [line for line, _ in violations(source)] == [6]
 
 
-def test_finally_runs_when_the_only_path_returns() -> None:
-    source = """def parse():
+@pytest.mark.parametrize("exit_stmt", ["return", "raise RuntimeError"])
+def test_finally_runs_when_the_only_path_exits(exit_stmt: str) -> None:
+    source = f"""def parse():
     try:
         from json import loads as decode
-        return
+        {exit_stmt}
     finally:
         decode(data)()
 """
