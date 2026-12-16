@@ -56,7 +56,6 @@ def source_files() -> dict[str, dict[str, str]]:
     assert len(rows) == 2000
     return {
         "Socios0.zip": {"0.SOCIOCSV.csv": "".join(rows[:1000])},
-        # Include a shared key to exercise cross-shard duplicate handling on replay.
         "Socios1.zip": {"1.SOCIOCSV.csv": "".join(rows[1000:]) + rows[999]},
     }
 

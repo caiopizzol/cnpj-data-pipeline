@@ -1,6 +1,5 @@
 """Source file names, table layouts and processing order. No I/O dependencies."""
 
-# File pattern → table name mapping
 FILE_MAPPINGS = {
     "CNAECSV": "cnaes",
     "MOTICSV": "motivos",
@@ -23,10 +22,6 @@ ECF_CSV_PATTERNS = (
     "LUCRO REAL",
 )
 
-# Current Receita Federal Imunes e Isentas archives (Dec 2026+) ship 12
-# pipe-delimited columns with one row per ECF filing instead of the 5-column
-# comma-delimited aggregated layout used by the Lucro Real/Presumido/Arbitrado
-# archives.
 ECF_DETAILED_COLUMNS = [
     "cnpj",
     "razao_social",
@@ -42,7 +37,6 @@ ECF_DETAILED_COLUMNS = [
     "f0000_ano",
 ]
 
-# Column names by file type
 COLUMNS = {
     "CNAECSV": ["codigo", "descricao"],
     "MOTICSV": ["codigo", "descricao"],
@@ -122,15 +116,6 @@ COLUMNS = {
     ],
 }
 
-# Output column lists for tables whose target schema includes columns that
-# don't appear in the source CSV. Synthetic columns are emitted by transform.
-# Other file types insert exactly COLUMNS[file_type].
-#
-# SOCIOCSV: socio_id is a deterministic UUID derived in transform from the
-# canonical identity tuple. It is the primary key of socios; the masked CPF
-# alone is not unique (issue #78).
-# REGIMETRIBUTARIOCSV: cnpj_basico is the 8-character company root extracted
-# from the unmasked 14-character cnpj to join with cadastral tables (issue #60).
 OUTPUT_COLUMNS = {
     "SOCIOCSV": ["socio_id"] + COLUMNS["SOCIOCSV"],
     "REGIMETRIBUTARIOCSV": [
@@ -148,7 +133,6 @@ def get_file_type(filename: str) -> str | None:
     """Determine file type from filename."""
     filename_upper = filename.upper()
 
-    # Special case for Simples files that have different naming pattern
     if "SIMPLES" in filename_upper:
         return "SIMPLESCSV"
 
@@ -161,15 +145,12 @@ def get_file_type(filename: str) -> str | None:
     return None
 
 
-# Dependency groups — files within the same group have no inter-dependencies
-# and can be processed in parallel. Groups must be processed in order.
 DEPENDENCY_GROUPS = [
-    ["CNAECSV", "MOTICSV", "MUNICCSV", "NATJUCSV", "PAISCSV", "QUALSCSV"],  # references
-    ["EMPRECSV"],  # empresas
-    ["ESTABELE", "SOCIOCSV", "SIMPLESCSV", "REGIMETRIBUTARIOCSV"],  # depends on empresas
+    ["CNAECSV", "MOTICSV", "MUNICCSV", "NATJUCSV", "PAISCSV", "QUALSCSV"],
+    ["EMPRECSV"],
+    ["ESTABELE", "SOCIOCSV", "SIMPLESCSV", "REGIMETRIBUTARIOCSV"],
 ]
 
-# Flat processing order derived from dependency groups (for sorting)
 PROCESSING_ORDER = [ft for group in DEPENDENCY_GROUPS for ft in group]
 
 ECF_ZIP_PREFIXES = (
@@ -179,7 +160,6 @@ ECF_ZIP_PREFIXES = (
     "ENTIDADES-LUCRO-REAL",
 )
 
-# ZIP filename prefix → file type (zip names differ from CSV names inside)
 ZIP_PREFIX_MAP = [
     ("SIMPLES", "SIMPLESCSV"),
     ("CNAE", "CNAECSV"),
@@ -226,13 +206,11 @@ def group_files_by_dependency(files: list[str]) -> list[list[str]]:
     return groups
 
 
-# SIMPLES CSV member names use several suffixes, so match their shared stem.
 CNPJ_FILE_PATTERNS = [
     *(["SIMPLES" if name == "SIMPLESCSV" else name for name in FILE_MAPPINGS if name != "REGIMETRIBUTARIOCSV"]),
     *ECF_CSV_PATTERNS,
 ]
 
-# Reference tables (must be processed first)
 REFERENCE_FILES = {
     "Cnaes.zip",
     "Motivos.zip",

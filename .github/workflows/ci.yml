@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
 jobs:
   check:
@@ -37,7 +36,7 @@ jobs:
         run: uv sync --frozen
 
       - name: Lint
-        run: uv run --frozen ruff check .
+        run: sh scripts/lint.sh
 
       - name: Format check
         run: uv run --frozen ruff format --check .

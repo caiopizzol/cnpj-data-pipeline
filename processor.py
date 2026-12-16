@@ -22,8 +22,6 @@ def _output_columns(file_type: str) -> list[str]:
     return OUTPUT_COLUMNS.get(file_type, COLUMNS[file_type])
 
 
-# ECF tax regime CSVs arrive as UTF-8 with a comma-separated header row,
-# unlike the headerless ISO-8859-1 semicolon-delimited monthly cadastral files.
 _HEADER_UTF8_FILE_TYPES = {"REGIMETRIBUTARIOCSV"}
 
 
@@ -95,7 +93,7 @@ def check_layout(utf8_file: Path, file_type: str) -> None:
         try:
             first_row = next(reader)
         except StopIteration:
-            return  # empty file; Polars NoDataError handles it cleanly
+            return
     actual = len(first_row)
     if actual != expected:
         raise LayoutDriftError(
@@ -114,7 +112,7 @@ def convert_encoding(file_path: Path) -> Path:
     try:
         with open(file_path, "r", encoding="ISO-8859-1") as infile:
             with open(utf8_file, "w", encoding="UTF-8") as outfile:
-                for chunk in iter(lambda: infile.read(50 * 1024 * 1024), ""):  # 50MB chunks
+                for chunk in iter(lambda: infile.read(50 * 1024 * 1024), ""):
                     outfile.write(chunk)
     except Exception:
         utf8_file.unlink(missing_ok=True)
@@ -148,7 +146,6 @@ def process_file(
     has_header = file_type in _HEADER_UTF8_FILE_TYPES
     separator = _csv_separator(file_type)
 
-    # Cadastral CSVs are ISO-8859-1 and need conversion; ECF CSVs are already UTF-8.
     utf8_file = file_path if has_header else convert_encoding(file_path)
 
     try:
@@ -208,8 +205,6 @@ def _process_detailed_ecf_file(
     table_name = FILE_MAPPINGS[file_type]
     output_columns = _output_columns(file_type)
 
-    # quote_char=None because pipe-delimited razao_social values contain
-    # unescaped/unbalanced double quotes in published RFB files.
     df = pl.read_csv(
         utf8_file,
         separator="|",
@@ -253,7 +248,6 @@ def _process_detailed_ecf_file(
 def transform(df: pl.DataFrame, file_type: str) -> pl.DataFrame:
     """Apply transformations based on file type."""
 
-    # Capital social: "1.234,56" → "1234.56", negative → null
     if file_type == "EMPRECSV" and "capital_social" in df.columns:
         df = df.with_columns(pl.col("capital_social").str.replace_all(r"\.", "").str.replace(",", "."))
         is_negative = pl.col("capital_social").str.starts_with("-")
@@ -264,7 +258,6 @@ def transform(df: pl.DataFrame, file_type: str) -> pl.DataFrame:
             pl.when(is_negative).then(None).otherwise(pl.col("capital_social")).alias("capital_social")
         )
 
-    # Date columns: "0" or "00000000" → null (placeholder cleanup only, validation in validate)
     if file_type in _DATE_COLS:
         for col in _DATE_COLS[file_type]:
             if col in df.columns:
@@ -275,36 +268,19 @@ def transform(df: pl.DataFrame, file_type: str) -> pl.DataFrame:
                     .alias(col)
                 )
 
-    # Estabelecimentos: pad country code
     if file_type == "ESTABELE" and "pais" in df.columns:
         df = df.with_columns(pl.col("pais").str.zfill(3))
 
-    # Estabelecimentos: pad 7-digit numeric CEP to 8 (1005010 → 01005010).
-    # See docs/data-audit.md for the dated source measurements.
-    # Narrow rule: only when the value is exactly 7 digits, all-numeric.
-    # Leaves '0', '       0', letters, '00000000', and other shapes untouched
-    # so the data_quality_report keeps surfacing them.
     if file_type == "ESTABELE" and "cep" in df.columns:
         needs_pad = pl.col("cep").str.contains(r"^\d{7}$")
         df = df.with_columns(pl.when(needs_pad).then(pl.col("cep").str.zfill(8)).otherwise(pl.col("cep")).alias("cep"))
 
-    # Socios: backfill the masked CPF so the hash input is total. Foreign
-    # partners frequently arrive with blank CPF; without this they would all
-    # hash with cpf="" and collapse together.
     if file_type == "SOCIOCSV" and "cnpj_cpf_do_socio" in df.columns:
         df = df.with_columns(pl.col("cnpj_cpf_do_socio").fill_null("00000000000000"))
 
-    # Socios: deterministic UUID derived from the identity tuple. Lives as
-    # socios.socio_id (PK). nome_socio is normalized for hashing only; the
-    # raw column is left alone. Field separator is U+001F (unit separator)
-    # which does not appear in RFB text.
     if file_type == "SOCIOCSV":
         df = _add_socio_id(df)
 
-    # Regimes Tributarios (ECF): strip CNPJ formatting, derive 8-char
-    # cnpj_basico for joins with cadastral tables, and restore missing
-    # leading zeros on numeric SCP CNPJs while keeping '0' as the non-SCP
-    # sentinel required by the composite primary key.
     if file_type == "REGIMETRIBUTARIOCSV":
         df = _transform_regime_tributario(df)
 
@@ -373,9 +349,6 @@ _SOCIO_ID_INPUTS = (
 
 
 def _add_socio_id(df: pl.DataFrame) -> pl.DataFrame:
-    # Partial frames in unit tests may omit identity columns; the full read
-    # path always provides them, so a missing column there is a bug surfaced
-    # elsewhere.
     if not all(c in df.columns for c in _SOCIO_ID_INPUTS):
         return df
     payload = pl.concat_str(
@@ -389,12 +362,9 @@ def _add_socio_id(df: pl.DataFrame) -> pl.DataFrame:
         separator=_SOCIO_ID_SEP,
     )
     df = df.with_columns(payload.map_elements(_payload_to_uuid, return_dtype=pl.Utf8).alias("socio_id"))
-    # OUTPUT_COLUMNS["SOCIOCSV"] puts socio_id first; align df so COPY's
-    # column list and the CSV stream agree on order.
     return df.select(OUTPUT_COLUMNS["SOCIOCSV"])
 
 
-# Date columns by file type (shared between transform and validate)
 _DATE_COLS: dict[str, list[str]] = {
     "ESTABELE": ["data_situacao_cadastral", "data_inicio_atividade", "data_situacao_especial"],
     "SIMPLESCSV": [
@@ -406,11 +376,8 @@ _DATE_COLS: dict[str, list[str]] = {
     "SOCIOCSV": ["data_entrada_sociedade"],
 }
 
-# Exclusions are scheduled ahead (Receita sets year-end dates), so a future
-# value is real data, not an error.
 _FUTURE_DATE_COLS = {"data_exclusao_do_simples", "data_exclusao_do_mei"}
 
-# Brazilian UF codes plus the observed exterior convention EX.
 _VALID_UFS = {
     "AC",
     "AL",
@@ -442,7 +409,6 @@ _VALID_UFS = {
     "EX",
 }
 
-# Format validation rules: (column, regex pattern, description)
 _FORMAT_RULES: dict[str, list[tuple[str, str, str]]] = {
     "EMPRECSV": [
         ("cnpj_basico", r"^[0-9A-Z]{8}$", "8 caracteres alfanuméricos"),
@@ -481,7 +447,6 @@ _FORMAT_RULES: dict[str, list[tuple[str, str, str]]] = {
 def validate(df: pl.DataFrame, file_type: str) -> pl.DataFrame:
     """Validate field formats. Log invalid counts, nullify clearly broken values."""
 
-    # Format rules (regex)
     for col, pattern, desc in _FORMAT_RULES.get(file_type, []):
         if col not in df.columns:
             continue
@@ -490,20 +455,17 @@ def validate(df: pl.DataFrame, file_type: str) -> pl.DataFrame:
         if count > 0:
             logger.warning(f"{col}: {count} invalid values (expected {desc})")
 
-    # UF validation (ESTABELE only)
     if file_type == "ESTABELE" and "uf" in df.columns:
         invalid_uf = pl.col("uf").is_not_null() & ~pl.col("uf").is_in(list(_VALID_UFS))
         count = df.filter(invalid_uf).height
         if count > 0:
             logger.warning(f"uf: {count} invalid values (not a valid UF code)")
 
-    # Date validation: parse to verify real calendar date, then range check
     if file_type in _DATE_COLS:
         today = datetime.now().strftime("%Y%m%d")
         for col in _DATE_COLS[file_type]:
             if col not in df.columns:
                 continue
-            # Try parsing as date — catches impossible dates like Feb 30, Apr 31
             parsed = pl.col(col).str.to_date("%Y%m%d", strict=False)
             unparseable = pl.col(col).is_not_null() & parsed.is_null()
             count = df.filter(unparseable).height
@@ -511,7 +473,6 @@ def validate(df: pl.DataFrame, file_type: str) -> pl.DataFrame:
                 logger.warning(f"{col}: {count} invalid dates → null (unparseable)")
                 df = df.with_columns(pl.when(unparseable).then(None).otherwise(pl.col(col)).alias(col))
 
-            # Range check: future or before 1900
             too_late = pl.lit(False) if col in _FUTURE_DATE_COLS else pl.col(col) > today
             out_of_range = pl.col(col).is_not_null() & (too_late | (pl.col(col) < "19000101"))
             count = df.filter(out_of_range).height

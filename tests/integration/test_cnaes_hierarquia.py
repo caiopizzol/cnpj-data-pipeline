@@ -12,10 +12,6 @@ from tests.integration.support import (
 class TestRecipeCnaesHierarquia:
     """Verify cnaes hierarquia against prepared PostgreSQL fixtures."""
 
-    # Independent restatement of the official IBGE/CONCLA CNAE-Subclasses 2.3
-    # divisão->seção correspondence (Resolução CONCLA nº 2, de 19/11/2018),
-    # kept separate from the recipe's 87-pair VALUES as a double-entry check:
-    # each seção mapped to the inclusive range(s) of 2-digit divisões it owns.
     _SECTION_RANGES = {
         "A": [(1, 3)],
         "B": [(5, 9)],

@@ -51,7 +51,6 @@ def ecf_tracking_directory(remote_files: list[RemoteFile]) -> str:
     """Include every filename even when the server omits version metadata."""
     versions = sorted((rf.name, rf.version_token) for rf in remote_files)
     payload = json.dumps(versions, separators=(",", ":")).encode("utf-8")
-    # Invalidate completion markers written before atomic ECF publication.
     digest = hashlib.sha256(b"snapshot-v1:" + payload).hexdigest()[:12]
     return f"{ECF_DIRECTORY}@{digest}"
 
@@ -216,7 +215,6 @@ def run_parquet(
     command = shlex.split(config.post_file_command)
     existing_tables: set[str] = set()
     refreshed_tables: set[str] = set()
-    # Validate all existing tables before downloading or publishing any new ones.
     for filename in pending_files:
         file_type = get_zip_file_type(filename)
         if file_type and file_type in FILE_MAPPINGS:
@@ -241,7 +239,6 @@ def run_parquet(
         if not group_files:
             continue
 
-        # Existing tables were validated before processing the first group.
         files_to_process: list[str] = []
         tables_in_group: set[str] = set()
         skipped_tables: set[str] = set()
@@ -272,7 +269,6 @@ def run_parquet(
                 wait_for_workers(futures, "One or more workers failed, aborting to prevent incomplete export")
         else:
             for zip_filename in files_to_process:
-                # closing() stops in-flight downloads before a failure releases the run lock.
                 with closing(downloader.download_files(directory, [zip_filename])) as csv_files:
                     for csv_path, _ in csv_files:
                         try:
@@ -282,7 +278,6 @@ def run_parquet(
                             logger.error(f"Error: {csv_path.name}: {e}")
                             raise
 
-        # Flush tables in this group and run post-file commands
         for table_name in tables_in_group:
             parquet_path = parquet.flush_table(table_name)
             if parquet_path:
@@ -291,7 +286,6 @@ def run_parquet(
 
 
 def run_ecf_postgres(files: list[str], directory: str, downloader: Downloader, db: "Database", config: Config) -> None:
-    # COPY streams cannot overlap on the snapshot connection.
     copy_lock = Lock()
 
     def stage_archive(paths: list[Path]) -> None:
@@ -337,7 +331,6 @@ def run_postgres(
         }
         db.preserve_tables(resumed_tables)
 
-    # Database mode: process files by dependency group
     file_groups = group_files_by_dependency(pending_files)
     workers = config.process_workers
 
@@ -346,7 +339,6 @@ def run_postgres(
             continue
 
         if workers > 1:
-            # Pre-truncate for replace strategy before spawning workers
             pre_truncated: set[str] = set()
             if config.loading_strategy == "replace":
                 pre_truncated = {
@@ -362,8 +354,6 @@ def run_postgres(
                 }
                 wait_for_workers(futures, "One or more workers failed, aborting to prevent data corruption")
         else:
-            # Sequential: download in parallel, process one at a time
-            # closing() stops in-flight downloads before a failure releases the run lock.
             file_iterator = downloader.download_archives(directory, group_files)
             with (
                 closing(file_iterator),
@@ -393,14 +383,14 @@ def _try_lock(lock_file: TextIO) -> bool:
 
         try:
             msvcrt.locking(lock_file.fileno(), msvcrt.LK_NBLCK, 1)
-        except PermissionError:  # EACCES: the byte is locked by another process
+        except PermissionError:
             return False
     else:
         import fcntl
 
         try:
             fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:  # EWOULDBLOCK: another process holds the lock
+        except BlockingIOError:
             return False
     return True
 
@@ -434,7 +424,6 @@ def main(cfg: Config | None = None) -> None:
         logger.error("--month cannot be used with --ecf (ECF files are not organized by month)")
         sys.exit(1)
 
-    # Handle --list mode
     if args.list:
         if is_ecf:
             available_ecf = sorted(
@@ -527,7 +516,6 @@ def main(cfg: Config | None = None) -> None:
                 )
                 logger.info(f"Parquet mode: output to {config.parquet_output_dir}")
 
-            # Handle --force mode (database clearing; ECF Parquet refresh is handled in run_parquet)
             if is_force and db:
                 logger.info(f"Force mode: clearing processed files for {tracking_directory}")
                 db.clear_processed_files(tracking_directory)

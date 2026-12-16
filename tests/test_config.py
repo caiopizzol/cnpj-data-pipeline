@@ -99,7 +99,7 @@ class TestFromEnv:
             assert Config.from_env().keep_files is False
 
         with patch.dict("os.environ", {"KEEP_DOWNLOADED_FILES": "yes"}, clear=True):
-            assert Config.from_env().keep_files is False  # only "true" is truthy
+            assert Config.from_env().keep_files is False
 
     def test_string_lowering(self) -> None:
         """LOADING_STRATEGY and OUTPUT_FORMAT should be lowercased."""
@@ -122,7 +122,7 @@ class TestFromEnv:
             assert Config.from_env().parquet_typed_output is False
 
         with patch.dict("os.environ", {"PARQUET_TYPED_OUTPUT": "yes"}, clear=True):
-            assert Config.from_env().parquet_typed_output is False  # only "true" is truthy
+            assert Config.from_env().parquet_typed_output is False
 
     def test_base_url_and_share_token_override(self) -> None:
         """BASE_URL and SHARE_TOKEN should be overridable via env."""

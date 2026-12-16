@@ -24,7 +24,6 @@ from file_types import REFERENCE_FILES, get_file_type, get_zip_file_type
 
 logger = logging.getLogger(__name__)
 
-# WebDAV XML namespace
 DAV_NS = {"d": "DAV:"}
 CONTENT_RANGE_RE = re.compile(r"bytes (\d+)-(\d+)/(\d+)")
 UNSATISFIED_CONTENT_RANGE_RE = re.compile(r"bytes \*/(\d+)")
@@ -38,7 +37,6 @@ class DownloadStalledError(DownloadIncompleteError):
     """Raised when a download stream stops yielding bytes past the stall timeout."""
 
 
-# Ceiling for the exponential no-progress retry backoff in _download_zip.
 MAX_RETRY_BACKOFF_SECONDS = 120
 
 
@@ -162,8 +160,6 @@ class Downloader:
         self.force_download = force_download
         self._remote_versions: dict[tuple[str, str], str] = {}
         self._owned_paths: set[Path] = set()
-        # One limiter per run: every download path, including PROCESS_WORKERS
-        # threads calling download_file, shares DOWNLOAD_WORKERS and its backoff.
         self._adaptive = AdaptiveDownloadConcurrency(config.download_workers, config.stall_degrade_threshold)
 
     def _propfind(self, path: str = "") -> ElementTree.Element:
@@ -189,7 +185,6 @@ class Downloader:
             if href_element is None or href_element.text is None:
                 raise ValueError("WebDAV response is missing href text")
             href = href_element.text
-            # Match YYYY-MM directory pattern from href path
             match = re.search(r"(\d{4}-\d{2})/?$", href)
             if match:
                 directories.append(match.group(1))
@@ -213,7 +208,6 @@ class Downloader:
             if href_element is None or href_element.text is None:
                 raise ValueError("WebDAV response is missing href text")
             href = href_element.text
-            # Extract .zip filenames from href
             match = re.search(r"/([^/]+\.zip)$", href, re.IGNORECASE)
             if not match:
                 continue
@@ -252,15 +246,12 @@ class Downloader:
 
         self._prune_stale_partials(directory)
 
-        # Split into reference and data files
         reference_files = [f for f in files if f in REFERENCE_FILES]
         data_files = [f for f in files if f not in REFERENCE_FILES]
 
-        # Process reference files first (sequentially)
         for filename in reference_files:
             yield self._download_and_extract(directory, filename), filename
 
-        # Process data files in parallel
         if data_files:
             yield from self._download_parallel(directory, data_files)
 
@@ -303,12 +294,9 @@ class Downloader:
         zip_path = self.temp_path / f"{self._directory_slug(directory)}.{filename}"
         self._owned_paths.add(zip_path)
 
-        # Skip download if keeping files and valid, up-to-date ZIP already exists
-        # Use info logging when tqdm is disabled (e.g., Docker, CI)
         log = logger.info if os.environ.get("TQDM_DISABLE") else logger.debug
         expected_version = self._remote_versions.get((directory, filename), "")
         is_ecf = get_zip_file_type(filename) == "REGIMETRIBUTARIOCSV"
-        # ECF reuses the same archive names across releases, unlike month-scoped downloads.
         bypass_cache = self.force_download or (is_ecf and not expected_version)
         version_path = zip_path.with_name(f"{zip_path.name}.version")
         part_path = zip_path.with_name(f"{filename}.{self._directory_slug(directory)}.part")
@@ -342,7 +330,6 @@ class Downloader:
                 version_path.write_text(expected_version, encoding="utf-8")
                 self._owned_paths.add(version_path)
 
-        # Extract CSV files
         extracted_files: list[Path] = []
         try:
             with zipfile.ZipFile(zip_path, "r") as zip_ref:
@@ -380,7 +367,6 @@ class Downloader:
                 raise ValueError(f"No recognized source files in {source_label}")
 
         finally:
-            # Cleanup ZIP file unless keeping files
             if zip_path.exists() and not self.config.keep_files:
                 zip_path.unlink()
 
@@ -397,8 +383,6 @@ class Downloader:
         never match) - without pruning, every failed historical attempt would
         retain multi-GB files forever."""
         suffix = f".{self._directory_slug(directory)}.part"
-        # Only touch downloader-owned resume files ({name}.zip.{slug}.part):
-        # TEMP_DIR may be shared, and unrelated *.part files are not ours to delete.
         for part_file in self.temp_path.glob("*.zip.*.part"):
             if part_file.name.endswith(".root.part") != (directory == ""):
                 continue
@@ -416,21 +400,11 @@ class Downloader:
         log: Callable[[str], None],
     ) -> None:
         """Download a ZIP through a resumable .part file and validate it."""
-        # The .part name carries the source directory (month): CNPJ file names
-        # repeat across monthly directories, and resuming (or 416-finalizing)
-        # a partial that belongs to another month would corrupt the dataset.
         part_path = zip_path.with_name(f"{filename}.{self._directory_slug(directory)}.part")
 
         if zip_path.exists():
             zip_path.unlink()
 
-        # retry_attempts bounds CONSECUTIVE failures without forward progress,
-        # not total failures: a stall that grew the .part file is the resume
-        # path working, and Receita routinely stalls every few dozen MB, so a
-        # large file can accumulate many productive stalls. Counting those
-        # against a fixed budget makes big files structurally undownloadable.
-        # Only a retry that adds no bytes (server wedged, restart-from-zero)
-        # burns an attempt.
         progress_marker = part_path.stat().st_size if part_path.exists() else 0
         failures_without_progress = 0
         while True:
@@ -440,12 +414,6 @@ class Downloader:
                     try:
                         self._download_zip_once(url, filename, zip_path, part_path)
                     except (DownloadStalledError, requests.exceptions.ConnectTimeout):
-                        # ConnectTimeout counts as server pressure alongside
-                        # stalls: a server that stops accepting connections
-                        # after stalling streams is telling us the same thing.
-                        # Record while the permit is still held, so waiters
-                        # wake to the degraded limit rather than racing one
-                        # more attempt through at the old concurrency.
                         self._adaptive.record_stall()
                         raise
                 return
@@ -464,10 +432,6 @@ class Downloader:
                     failures_without_progress += 1
                 if failures_without_progress >= self.config.retry_attempts:
                     raise
-                # Exponential backoff on consecutive no-progress failures: a
-                # fixed delay re-hammers a refusing server on a tight cadence
-                # (observed as connect-timeout loops every ~35s); progress
-                # resets the backoff along with the failure budget.
                 backoff = self.config.retry_delay * (2 ** max(0, failures_without_progress - 1))
                 time.sleep(min(backoff, MAX_RETRY_BACKOFF_SECONDS))
 
@@ -531,10 +495,6 @@ class Downloader:
                     for chunk in response.iter_content(chunk_size=8192):
                         now = monotonic()
                         if not chunk:
-                            # Keep-alive chunks carry no data; only here can
-                            # elapsed time mean a stall. A non-empty chunk is
-                            # progress by definition, however slowly it came -
-                            # the socket read timeout is the stall authority.
                             if now - last_byte_at > self.config.stall_timeout:
                                 raise self._stalled_error(filename, downloaded_bytes)
                             continue
@@ -636,7 +596,7 @@ class Downloader:
                     f"Cannot resume {filename}: local size {offset} exceeds remote size {total_size}"
                 )
 
-            content_length = self._content_length(response.headers, filename, required=False)
+            content_length = self._content_length(response.headers, filename)
             range_length = range_end - range_start + 1
             if content_length is not None and content_length != range_length:
                 raise DownloadIncompleteError(
@@ -658,16 +618,14 @@ class Downloader:
             raise zipfile.BadZipFile(f"Corrupt ZIP member: {bad_member}")
 
     def _required_content_length(self, headers: Mapping[str, str], filename: str) -> int:
-        content_length = self._content_length(headers, filename, required=True)
-        if content_length is None:  # pragma: no cover - required=True already raised
+        content_length = self._content_length(headers, filename)
+        if content_length is None:
             raise DownloadIncompleteError(f"Missing Content-Length for {filename}")
         return content_length
 
-    def _content_length(self, headers: Mapping[str, str], filename: str, required: bool) -> int | None:
+    def _content_length(self, headers: Mapping[str, str], filename: str) -> int | None:
         raw_content_length = self._header(headers, "Content-Length")
         if raw_content_length is None:
-            if required:
-                raise DownloadIncompleteError(f"Missing Content-Length for {filename}")
             return None
 
         try:

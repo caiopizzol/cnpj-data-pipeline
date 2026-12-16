@@ -19,7 +19,6 @@ def test_installed_package_creates_schema(empty_db: Database, tmp_path: Path) ->
         ["uv", "pip", "install", "--no-deps", "--target", str(site), str(wheel)], check=True, capture_output=True
     )
 
-    # -I keeps the repository off sys.path, so only the installed modules are importable.
     params = empty_db.connect().get_dsn_parameters()
     url = f"postgresql://{params['user']}:postgres@{params['host']}:{params['port']}/{params['dbname']}"
     code = f"import sys; sys.path.insert(0, {str(site)!r}); import database; database.Database({url!r}).ensure_schema()"

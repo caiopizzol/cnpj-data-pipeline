@@ -330,7 +330,6 @@ class TestMain:
         with pytest.raises(SystemExit):
             main(cfg=cfg)
 
-        # The explicit unlink was skipped; real downloader cleanup still removes the file.
         assert csv_file.exists()
 
     @patch("database.Database")
@@ -430,7 +429,7 @@ class TestParquetOutput:
 
         mock_process_file.return_value = iter([(pl.DataFrame({"codigo": ["001"]}), "cnaes", ["codigo"])])
 
-        main(cfg=cfg)  # Should not raise SystemExit
+        main(cfg=cfg)
 
     @patch("main.process_file")
     @patch("main.Downloader")
@@ -841,7 +840,6 @@ class TestPreTruncation:
 
         mock_db.truncate_tables.assert_called_once_with({"empresas"})
 
-        # Workers should receive pre_truncated set
         for call in mock_pg_worker.call_args_list:
             pre_truncated_arg = call[0][4]
             assert "empresas" in pre_truncated_arg
@@ -905,7 +903,6 @@ class TestParquetResume:
         """Tables with existing parquet files should be skipped entirely."""
         parquet_dir = tmp_path / "parquet"
         parquet_dir.mkdir()
-        # Pre-create cnaes.parquet to simulate prior export
         create_existing_export(parquet_dir)
 
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
@@ -923,7 +920,6 @@ class TestParquetResume:
 
         main(cfg=cfg)
 
-        # download_files should never be called — table was skipped
         mock_downloader.download_files.assert_not_called()
         mock_process_file.assert_not_called()
 
@@ -941,7 +937,6 @@ class TestParquetResume:
         """Only tables without existing parquet files should be processed."""
         parquet_dir = tmp_path / "parquet"
         parquet_dir.mkdir()
-        # cnaes already exported, motivos not
         create_existing_export(parquet_dir)
 
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
@@ -967,7 +962,6 @@ class TestParquetResume:
 
         main(cfg=cfg)
 
-        # Only motivos should have been processed
         mock_process_file.assert_called_once()
         assert (parquet_dir / "motivos.parquet").exists()
 
@@ -1033,7 +1027,6 @@ def test_parquet_write_failure_stops_export(workers: int, cfg: Config, tmp_path:
         writer.write_manifest.assert_not_called()
         publish.assert_not_called()
         downloader.cleanup.assert_called_once()
-        # Global cleanup is mocked; the failed CSV must not be explicitly unlinked.
         assert source.exists()
         if workers == 1:
             downloader.download_files.assert_called_once_with("2024-01", ["Cnaes.zip"])
@@ -1280,7 +1273,7 @@ def test_failed_load_waits_for_in_flight_downloads_before_releasing_the_lock(cfg
 
     def stream(self: Downloader, url: str, filename: str, zip_path: Path, part_path: Path) -> None:
         if filename == "Empresas1.zip":
-            time.sleep(0.5)  # still streaming when Empresas0's load fails
+            time.sleep(0.5)
             finished.append(filename)
         with zipfile.ZipFile(zip_path, "w") as z:
             z.writestr("EMPRECSV", "1;x\n")
@@ -1541,7 +1534,6 @@ class TestEcfMode:
                 cfg.keep_files = True
                 cfg.process_workers = 1
 
-                # 1. Initial export
                 with patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False, ecf=True)):
                     main(cfg=cfg)
                 output = Path(cfg.parquet_output_dir)
@@ -1549,13 +1541,11 @@ class TestEcfMode:
                 df1 = pl.read_parquet(output / "regimes_tributarios.parquet")
                 assert df1["quantidade_de_escrituracoes"].to_list() == [1]
 
-                # 2. Same ETag skips download
                 server_downloads.clear()
                 with patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=False, ecf=True)):
                     main(cfg=cfg)
                 assert server_downloads == []
 
-                # 3. Updated archive under the same ZIP name with new ETag refreshes cache & Parquet
                 server_etag = '"imunes-v2"'
                 server_rows = (
                     "20.314.256/0001-80|IGREJA V2|0|01/01/2020|30/06/2020|IMUNE DE IRPJ|"
@@ -1569,7 +1559,6 @@ class TestEcfMode:
                 df2 = pl.read_parquet(output / "regimes_tributarios.parquet")
                 assert df2["quantidade_de_escrituracoes"].to_list() == [2]
 
-                # 4. --force refreshes even when ETag is unchanged
                 server_downloads.clear()
                 with patch("main.parse_args", return_value=MagicMock(list=False, month=None, force=True, ecf=True)):
                     main(cfg=cfg)

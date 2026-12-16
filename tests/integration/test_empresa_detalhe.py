@@ -20,7 +20,6 @@ class TestRecipeEmpresaDetalhe:
         the enriched lookups and the static domain-label tables, so apply those
         first."""
 
-        # Table exists
         with test_db.connect().cursor() as cur:
             cur.execute("SELECT 1 FROM information_schema.tables WHERE table_name = 'empresa_detalhe'")
             assert cur.fetchone() is not None, "empresa_detalhe table not created"
@@ -65,7 +64,6 @@ class TestRecipeEmpresaDetalhe:
         """When a code has a matching reference-table row, the description
         column should be populated."""
         with test_db.connect().cursor() as cur:
-            # At least some rows should have all reference descriptions
             cur.execute("""
                 SELECT COUNT(*) FROM empresa_detalhe
                 WHERE cnae_fiscal_principal_descricao IS NOT NULL
@@ -111,14 +109,12 @@ class TestRecipeEmpresaDetalhe:
             """)
             assert cur.fetchone() is not None, "qualificacao_responsavel_descricao column missing"
 
-            # code 36 is a legacy code, resolved via the receita_ods supplement.
             cur.execute(
                 "SELECT qualificacao_responsavel, qualificacao_responsavel_descricao "
                 "FROM empresa_detalhe WHERE cnpj_basico = '99000004'"
             )
             assert fetch_row(cur) == ("36", "Gerente-Delegado"), "legacy code 36 should resolve"
 
-            # at least some rows resolve to a non-null description.
             cur.execute("SELECT COUNT(*) FROM empresa_detalhe WHERE qualificacao_responsavel_descricao IS NOT NULL")
             assert fetch_row(cur)[0] > 0, "no qualificacao_responsavel descriptions resolved"
 
@@ -168,7 +164,6 @@ class TestRecipeEmpresaDetalhe:
             }
             leaked = cols & forbidden
             assert not leaked, f"Recipe leaked opinionated columns: {leaked}"
-            # The raw code columns must survive (not be replaced by labels).
             assert {"situacao_cadastral", "porte", "identificador_matriz_filial"} <= cols, (
                 "raw enum code columns must be preserved alongside their descriptions"
             )
@@ -180,7 +175,6 @@ class TestRecipeEmpresaDetalhe:
         every accepted code is covered so no known code yields NULL; an
         unknown code keeps the row with a NULL descricao (LEFT, not INNER)."""
         with test_db.connect().cursor() as cur:
-            # Columns exist.
             cur.execute("""
                 SELECT column_name FROM information_schema.columns
                 WHERE table_name = 'empresa_detalhe'
@@ -197,9 +191,6 @@ class TestRecipeEmpresaDetalhe:
                 "identificador_matriz_filial_descricao",
             }, f"Missing domain-label descricao columns: {cols}"
 
-            # Known codes resolve to their verbatim labels. The crafted
-            # estabelecimento 99000001 is guaranteed in the join and carries
-            # porte 01, situacao 02, matriz 1.
             cur.execute("""
                 SELECT porte, porte_descricao,
                        situacao_cadastral, situacao_cadastral_descricao,
@@ -209,11 +200,6 @@ class TestRecipeEmpresaDetalhe:
             """)
             assert fetch_row(cur) == ("01", "Microempresa", "02", "Ativa", 1, "Matriz")
 
-            # situacao_cadastral 05 (Ativa Não Regular) is in the SERPRO domain
-            # but outside the open-data layout regex; the ingest validator only
-            # warns, so it survives and must resolve end to end. Crafted
-            # estabelecimento 99000006 carries it; a regression that drops 05
-            # from situacoes_cadastrais (or makes the join INNER) is caught here.
             cur.execute("""
                 SELECT situacao_cadastral, situacao_cadastral_descricao
                 FROM empresa_detalhe WHERE cnpj_basico = '99000006'
@@ -222,22 +208,9 @@ class TestRecipeEmpresaDetalhe:
                 "situacao_cadastral 05 must resolve to 'Ativa Não Regular' end to end"
             )
 
-            # porte '00' (NÃO INFORMADO) is absent from the SERPRO porte CSV but
-            # accepted by the ingest validator, so the label table must carry it.
-            # Its label is verbatim from the Receita layout PDF, which writes it
-            # uppercase ("00 – NÃO INFORMADO").
             cur.execute("SELECT descricao FROM portes_empresa WHERE codigo = '00'")
             assert fetch_row(cur) == ("NÃO INFORMADO",), "porte '00' must resolve to verbatim 'NÃO INFORMADO'"
 
-            # Coverage: every code that IS in a label table must resolve, so no
-            # row whose code is in the label set may have a NULL descricao. The
-            # check is symmetric across all three columns: a code outside the
-            # label set is allowed to be NULL (that is the unknown path, asserted
-            # below), but a code inside it must never be NULL. The ingest
-            # validator only WARNS on out-of-domain porte/situacao codes - it
-            # neither drops nor nullifies them - so porte/situacao can carry
-            # unknown codes too (the crafted row 99000005 does), exactly like
-            # matriz/filial.
             cur.execute("""
                 SELECT COUNT(*) FROM empresa_detalhe
                 WHERE (porte IN (SELECT codigo FROM portes_empresa)
@@ -252,21 +225,9 @@ class TestRecipeEmpresaDetalhe:
                 "every label-covered porte/situacao_cadastral/matriz_filial code must resolve to a description"
             )
 
-            # Code 2 -> Filial. The crafted estabelecimento 99000001 exercises
-            # the matriz/filial LEFT JOIN for code 1 (-> Matriz) end to end, and
-            # 99000003 exercises the unknown path (3 -> NULL), but no code-2
-            # estabelecimento survives empresa_detalhe's INNER JOIN (the fixture
-            # samples estabelecimentos and empresas independently, and the code-2
-            # rows have no parent empresa). Assert code 2 against the label table
-            # directly so a removed or relabeled (2, 'Filial') row is caught, the
-            # same way porte '00' is checked above.
             cur.execute("SELECT descricao FROM indicadores_matriz_filial WHERE codigo = 2")
             assert fetch_row(cur) == ("Filial",), "matriz/filial code 2 must resolve to 'Filial'"
 
-            # Unknown code keeps the row with a NULL descricao. The crafted
-            # orphan estabelecimento 99000003 carries identificador_matriz_filial
-            # = 3, which is not in indicadores_matriz_filial (1/2 only), so the
-            # LEFT JOIN must preserve the row and leave the description NULL.
             cur.execute("""
                 SELECT identificador_matriz_filial,
                        identificador_matriz_filial_descricao
@@ -276,12 +237,6 @@ class TestRecipeEmpresaDetalhe:
             assert row is not None, "orphan estabelecimento 99000003 must be kept"
             assert row == (3, None), "unknown matriz/filial code must stay NULL, row preserved"
 
-            # Unknown porte AND situacao keep the row with NULL descricoes. The
-            # crafted row 99000005 carries porte 07 and situacao_cadastral 07,
-            # neither of which is in portes_empresa/situacoes_cadastrais, so the
-            # static-label LEFT JOINs must preserve the row and leave both
-            # descriptions NULL. This proves the joins are LEFT (not INNER) for
-            # porte/situacao too, not only for matriz/filial.
             cur.execute("""
                 SELECT porte, porte_descricao,
                        situacao_cadastral, situacao_cadastral_descricao

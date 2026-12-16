@@ -93,16 +93,6 @@ def _count(cur: cursor) -> int:
     return int(row[0])
 
 
-# CNPJ check-digit algorithm (Brazilian RFB modulus-11 weighted sum).
-# Given the 12-character stem, compute DV1 with weights _W1, then DV2 with
-# weights _W2 over the 13 values (12 + DV1). Rule: if (11 - sum%11) >= 10,
-# the digit is 0; otherwise (11 - sum%11).
-#
-# AIDEV-NOTE: cnpj-alphanumeric: from 2026-07 the stem (basico+ordem) may
-# contain A-Z as well as 0-9 (Receita Federal / Serpro). The published rule
-# values each character as ord(c) - 48, so '0'..'9' -> 0..9 and 'A'..'Z' ->
-# 17..42; the weights, modulus, and the two check digits stay numeric and
-# unchanged. Existing all-digit CNPJs are a strict subset and still validate.
 _W1 = (5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2)
 _W2 = (6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2)
 _CNPJ_STEM_CHARS = frozenset("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")
@@ -158,8 +148,6 @@ def measure_cnpj_check_digits(conn: connection, sample_pct: float | None = None)
             try:
                 expected = cnpj_expected_dv(basico + ordem)
             except ValueError:
-                # Ingest logs malformed field values but preserves them;
-                # column-count checks do not validate the CNPJ stem.
                 invalid += 1
                 if len(examples) < 10:
                     examples.append(
@@ -240,8 +228,6 @@ _ORPHAN_FK_CHECKS = [
         "ref_column": "codigo",
     },
     {
-        # '00' is the placeholder qualification that pairs with the placeholder
-        # representante_legal, not an orphan - exclude it like the recipe does.
         "label": "socios.qualificacao_do_representante_legal ∉ qualificacoes_socios (≠ '00')",
         "table": "socios",
         "column": "qualificacao_do_representante_legal",
@@ -291,10 +277,6 @@ def measure_orphan_fks(conn: connection) -> list[OrphanMeasurement]:
     return results
 
 
-# Domains that the reference_domains_enriched recipe supplements. For each, the
-# report shows how many orphans remain against the raw MONTHLY lookup vs the
-# ENRICHED lookup, so the gap closed by official supplemental rows is visible.
-# Skipped gracefully when the enriched tables are not present (recipe not run).
 _ENRICHED_FK_CHECKS = [
     {
         "label": "estabelecimentos.motivo_situacao_cadastral",
@@ -452,7 +434,6 @@ def format_report(measurements: Measurements, scope: dict[str, str]) -> str:
     lines.append(f"Scope: {scope['scope_str']}")
     lines.append("")
 
-    # --- CNPJ check digits ---
     cnpj = measurements["cnpj_check_digits"]
     total = cnpj["total"]
     lines.append("## CNPJ check-digit validation")
@@ -475,7 +456,6 @@ def format_report(measurements: Measurements, scope: dict[str, str]) -> str:
             lines.append(f"| `{ex['basico']}` | `{ex['ordem']}` | `{ex['stored']}` | `{ex['expected']}` |")
     lines.append("")
 
-    # --- Orphan FKs ---
     lines.append("## Orphan foreign-key references")
     lines.append("")
     lines.append(
@@ -490,7 +470,6 @@ def format_report(measurements: Measurements, scope: dict[str, str]) -> str:
         lines.append(f"| {row['label']} | {row['orphans']:,} |")
     lines.append("")
 
-    # --- Enriched-domain coverage ---
     enriched = measurements["enriched_orphans"]
     lines.append("## Enriched-domain coverage")
     lines.append("")
@@ -514,7 +493,6 @@ def format_report(measurements: Measurements, scope: dict[str, str]) -> str:
             lines.append(f"| {row['label']} | {row['monthly_orphans']:,} | {row['enriched_orphans']:,} |")
         lines.append("")
 
-    # --- Exterior UF ---
     ex = measurements["exterior_uf"]
     lines.append("## Exterior (uf='EX') estabelecimentos")
     lines.append("")
@@ -524,7 +502,6 @@ def format_report(measurements: Measurements, scope: dict[str, str]) -> str:
     lines.append(f"| With uf='EX' | {ex['exterior']:,} | {_pct(ex['exterior'], ex['total'])} |")
     lines.append("")
 
-    # --- Capital sentinel ---
     cap = measurements["capital_sentinel"]
     lines.append("## capital_social sentinel (999999999999)")
     lines.append("")
@@ -535,7 +512,6 @@ def format_report(measurements: Measurements, scope: dict[str, str]) -> str:
     lines.append(f"| capital_social IS NULL | {cap['nulls']:,} | {_pct(cap['nulls'], cap['total'])} |")
     lines.append("")
 
-    # --- Representante sentinel ---
     rep = measurements["representante_sentinel"]
     lines.append("## representante_legal sentinel ('***000000**' + qualificacao '00')")
     lines.append("")
@@ -545,7 +521,6 @@ def format_report(measurements: Measurements, scope: dict[str, str]) -> str:
     lines.append(f"| Sentinel rows | {rep['sentinel']:,} | {_pct(rep['sentinel'], rep['total'])} |")
     lines.append("")
 
-    # --- CEP validity ---
     cep = measurements["cep_validity"]
     lines.append("## CEP validity")
     lines.append("")

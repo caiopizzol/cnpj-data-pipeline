@@ -26,7 +26,7 @@ reset:
 
 # Lint code
 lint:
-    uv run ruff check .
+    sh scripts/lint.sh
 
 # Format code
 format:
@@ -41,8 +41,8 @@ typecheck:
     uv run --frozen pyright
 
 # Run all checks (lint, format, typecheck, test)
-check:
-    uv run --frozen ruff check . && uv run --frozen ruff format --check . && uv run --frozen pyright && uv run --frozen pytest --cov
+check: lint
+    uv run --frozen ruff format --check . && uv run --frozen pyright && uv run --frozen pytest --cov
 
 # Data quality report. Only check digits are sampled; --full scans those too.
 # Requires DATABASE_URL pointing at a populated CNPJ database.

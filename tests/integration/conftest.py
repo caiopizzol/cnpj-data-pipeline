@@ -55,7 +55,6 @@ def empty_db(postgres_available: None) -> Iterator[Database]:
 
 @pytest.fixture(scope="session")
 def source_template(postgres_available: None) -> Iterator[str]:
-    # Close the source connection before PostgreSQL clones it for each test.
     name = "cnpj_test_source"
     with database(name) as db:
         load_source_fixtures(db)

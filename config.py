@@ -18,23 +18,15 @@ class Config:
     retry_attempts: int = 3
     retry_delay: int = 5
     connect_timeout: int = 30
-    # Metadata calls use read_timeout; streaming downloads use stall_timeout
-    # as the between-bytes read timeout so silent streams resume quickly.
     read_timeout: int = 300
     stall_timeout: int = 30
     stall_degrade_threshold: int = 3
     progress_log_interval: int = 30
     keep_files: bool = False
-    loading_strategy: str = "upsert"  # "upsert" or "replace"
-    output_format: str = "postgres"  # "postgres" or "parquet"
+    loading_strategy: str = "upsert"
+    output_format: str = "postgres"
     parquet_output_dir: str = "./parquet"
-    # When true (opt-in for backward compatibility in v1.x), cast date and
-    # numeric columns to their typed Polars forms before writing Parquet.
-    # The Postgres output is already typed via initial.sql column types;
-    # this flag opts Parquet into those date and numeric types.
     parquet_typed_output: bool = False
-    # Receives the final Parquet path; repeats for resumed tables before manifest publication.
-    # Must be idempotent: every run with this command can execute it again.
     post_file_command: str = ""
     base_url: str = "https://arquivos.receitafederal.gov.br/public.php/webdav"
     share_token: str = "YggdBLfdninEJX9"
