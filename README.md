@@ -272,7 +272,53 @@ Estes dados **não** são vazados, obtidos ilegalmente, ou protegidos por sigilo
 
 ## Contribuidores
 
-<a href="https://github.com/caiopizzol"><img src="https://github.com/caiopizzol.png" width="50" height="50" alt="caiopizzol" title="Caio Pizzol" /></a>
-<a href="https://github.com/fabriciopereiradiniz"><img src="https://github.com/fabriciopereiradiniz.png" width="50" height="50" alt="fabriciopereiradiniz" title="Fabrício Pereira Diniz" /></a>
-<a href="https://github.com/dversoza"><img src="https://github.com/dversoza.png" width="50" height="50" alt="dversoza" title="dversoza" /></a>
-<a href="https://github.com/renerlemes"><img src="https://github.com/renerlemes.png" width="50" height="50" alt="renerlemes" title="Rener Lemes" /></a>
+<!-- readme: contributors,renerlemes -start -->
+<table>
+	<tbody>
+		<tr>
+            <td align="center">
+                <a href="https://github.com/caiopizzol">
+                    <img src="https://avatars.githubusercontent.com/u/33255434?v=4" width="50;" alt="caiopizzol"/>
+                    <br />
+                    <sub><b>caiopizzol</b></sub>
+                </a>
+            </td>
+            <td align="center">
+                <a href="https://github.com/lucasIsy">
+                    <img src="https://avatars.githubusercontent.com/u/235782086?v=4" width="50;" alt="lucasIsy"/>
+                    <br />
+                    <sub><b>lucasIsy</b></sub>
+                </a>
+            </td>
+            <td align="center">
+                <a href="https://github.com/fabriciopereiradiniz">
+                    <img src="https://avatars.githubusercontent.com/u/128907608?v=4" width="50;" alt="fabriciopereiradiniz"/>
+                    <br />
+                    <sub><b>fabriciopereiradiniz</b></sub>
+                </a>
+            </td>
+            <td align="center">
+                <a href="https://github.com/dversoza">
+                    <img src="https://avatars.githubusercontent.com/u/60162544?v=4" width="50;" alt="dversoza"/>
+                    <br />
+                    <sub><b>dversoza</b></sub>
+                </a>
+            </td>
+            <td align="center">
+                <a href="https://github.com/thiagotng">
+                    <img src="https://avatars.githubusercontent.com/u/4604471?v=4" width="50;" alt="thiagotng"/>
+                    <br />
+                    <sub><b>thiagotng</b></sub>
+                </a>
+            </td>
+            <td align="center">
+                <a href="https://github.com/renerlemes">
+                    <img src="https://avatars.githubusercontent.com/u/2191533?v=4" width="50;" alt="renerlemes"/>
+                    <br />
+                    <sub><b>renerlemes</b></sub>
+                </a>
+            </td>
+		</tr>
+	<tbody>
+</table>
+<!-- readme: contributors,renerlemes -end -->

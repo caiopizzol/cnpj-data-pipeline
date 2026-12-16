@@ -1,52 +1,36 @@
 name: Update README Contributors
 
 on:
-  pull_request_target:
-    types: [closed]
-    branches: [main]
+  schedule:
+    - cron: '17 12 * * 1'
+  workflow_dispatch:
+
+concurrency: update-readme-contributors
 
 jobs:
   update-contributors:
-    if: github.event.pull_request.merged == true
+    if: github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          ref: main
-
-      - name: Add contributor to README
+      - name: Check for an open contributor update
+        id: pending
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          AUTHOR: ${{ github.event.pull_request.user.login }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          # Skip bots
-          if [[ "$AUTHOR" == *"[bot]"* || "$AUTHOR" == *"bot"* ]]; then
-            echo "Skipping bot: $AUTHOR"
-            exit 0
-          fi
+          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --base main --author 'app/github-actions' \
+            --json headRefName --jq 'any(.[]; .headRefName | startswith("contributors-readme-action-"))')
+          echo "open=$open" >> "$GITHUB_OUTPUT"
 
-          # Skip if already listed
-          if grep -q "github.com/$AUTHOR" README.md; then
-            echo "$AUTHOR already in README"
-            exit 0
-          fi
-
-          DISPLAY_NAME=$(gh api "users/$AUTHOR" --jq '.name // .login')
-          AVATAR='<a href="https://github.com/'"$AUTHOR"'"><img src="https://github.com/'"$AUTHOR"'.png" width="50" height="50" alt="'"$AUTHOR"'" title="'"$DISPLAY_NAME"'" /></a>'
-
-          LAST_LINE=$(grep -n 'github.com/.*\.png' README.md | tail -1 | cut -d: -f1)
-          sed -i "${LAST_LINE}a\\${AVATAR}" README.md
-
-          if git diff --quiet README.md; then
-            exit 0
-          fi
-
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add README.md
-          git commit -m "docs: add $AUTHOR to contributors"
-          git push origin main
+      - name: Update contributors
+        if: steps.pending.outputs.open == 'false'
+        uses: akhilmhdh/contributors-readme-action@83ea0b4f1ac928fbfe88b9e8460a932a528eb79f # v2.3.11
+        with:
+          image_size: 50
+          use_username: true
+          commit_message: 'docs: update README contributors'
+          pr_title_on_protected: 'docs(readme): update contributors'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
