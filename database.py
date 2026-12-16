@@ -113,6 +113,23 @@ class Database:
             conn.rollback()
             raise
 
+    def prepare_ecf_release(self, prefix: str, directory: str) -> None:
+        """Only the active ECF release can resume writes to the shared table."""
+        conn = self.connect()
+        with conn.cursor() as cur:
+            # Older installations can have markers for multiple releases. If
+            # any differ, even the requested version's markers may be stale.
+            cur.execute(
+                """DELETE FROM processed_files
+                   WHERE (directory = %s OR directory LIKE %s)
+                     AND EXISTS (
+                         SELECT 1 FROM processed_files
+                         WHERE (directory = %s OR directory LIKE %s) AND directory <> %s
+                     )""",
+                (prefix, prefix + "@%", prefix, prefix + "@%", directory),
+            )
+        conn.commit()
+
     def get_processed_files(self, directory: str) -> set[str]:
         """Get all processed filenames for a directory."""
         conn = self.connect()

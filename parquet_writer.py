@@ -137,10 +137,39 @@ class ParquetWriter:
         del self._writers[table_name]
 
         path = self.output_dir / f"{table_name}.parquet"
-        (self.output_dir / f"{table_name}.parquet.partial").replace(path)
+        partial = self.output_dir / f"{table_name}.parquet.partial"
+        if table_name == "regimes_tributarios":
+            self.stats[table_name].rows = self._deduplicate_ecf(partial)
+        partial.replace(path)
         self.stats[table_name].size_bytes = path.stat().st_size
         self.stats[table_name].file = path.name
         return path
+
+    def _deduplicate_ecf(self, partial: Path) -> int:
+        """Reconcile mixed regimes repeated across ZIPs before publishing the table."""
+        # Year belongs to the primary key, so only one tax year needs to fit in memory.
+        source = pl.scan_parquet(partial)
+        years = source.select(pl.col("ano").unique().sort()).collect()["ano"]
+        if years.null_count():
+            raise ValueError("Missing ECF tax year")
+        keys = ["ano", "cnpj", "cnpj_da_scp", "forma_de_tributacao"]
+        staged = partial.with_suffix(".dedup.partial")
+        rows = 0
+        with pq.ParquetFile(partial) as original:
+            schema = original.schema_arrow
+        try:
+            with pq.ParquetWriter(staged, schema, compression=COMPRESSION) as writer:
+                writer.add_key_value_metadata(self.provenance)
+                for year in years:
+                    batch = source.filter(pl.col("ano") == year).unique(maintain_order=True).collect()
+                    if batch.select(keys).is_duplicated().any():
+                        raise ValueError(f"Conflicting ECF records for the same key in {year}")
+                    writer.write_table(batch.to_arrow(), row_group_size=ROW_GROUP_SIZE)
+                    rows += batch.height
+            staged.replace(partial)
+        finally:
+            staged.unlink(missing_ok=True)
+        return rows
 
     def table_provenance(self, table_name: str) -> dict[str, str]:
         """Read stored ``cnpj.*`` provenance metadata from an existing Parquet table."""

@@ -1005,7 +1005,7 @@ class TestProcessFileTypedFlag:
 
 
 class TestLayoutDriftDetection:
-    """check_layout rejects an unexpected field count in the first CSV record."""
+    """Check the first record's width and the ECF header's names and order."""
 
     def test_matching_layout_passes(self, tmp_path: Path) -> None:
         """A CSV with the expected column count must validate cleanly."""
@@ -1079,3 +1079,26 @@ class TestLayoutDriftDetection:
 
         check_layout(standard, "REGIMETRIBUTARIOCSV")
         check_layout(detailed, "REGIMETRIBUTARIOCSV")
+
+    def test_rejects_swapped_ecf_identifiers_before_first_batch(self, tmp_path: Path) -> None:
+        source = tmp_path / "Lucro Real.csv"
+        source.write_text(
+            "ano,cnpj_da_scp,cnpj,forma_de_tributacao,quantidade_de_escrituracoes\n"
+            "2024,22222222000122,11111111000111,LUCRO REAL,1\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(LayoutDriftError, match="cnpj_da_scp"):
+            next(process_file(source))
+
+    def test_accepts_ecf_header_with_bom_mixed_case_and_whitespace(self, tmp_path: Path) -> None:
+        source = tmp_path / "Lucro Real.csv"
+        source.write_text(
+            '" ANO ",CNPJ,Cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n'
+            "2024,11111111000111,22222222000122,LUCRO REAL,1\n",
+            encoding="utf-8-sig",
+        )
+
+        df, _, _ = next(process_file(source))
+
+        assert df["cnpj_basico"].to_list() == ["11111111"]
+        assert df["cnpj_da_scp"].to_list() == ["22222222000122"]

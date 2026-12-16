@@ -14,6 +14,7 @@ Usage:
 
 import argparse
 import hashlib
+import json
 import logging
 import shlex
 import subprocess
@@ -28,7 +29,7 @@ from tqdm import tqdm
 
 from config import Config
 from downloader import Downloader, RemoteFile
-from file_types import FILE_MAPPINGS, get_zip_file_type
+from file_types import ECF_ZIP_PREFIXES, FILE_MAPPINGS, get_zip_file_type
 from file_types import get_file_priority as get_file_priority
 from file_types import group_files_by_dependency as group_files_by_dependency
 from processor import process_file
@@ -46,17 +47,9 @@ ECF_MANIFEST_FILENAME = "manifest-ecf.json"
 
 
 def ecf_tracking_directory(remote_files: list[RemoteFile]) -> str:
-    """Build a versioned ECF tracking identifier from remote archive metadata.
-
-    Hashes the sorted remote archive version tokens (ETag / Last-Modified / size)
-    into ``regimes-tributarios@<12-hex>`` (32 chars, fits VARCHAR(50)) so
-    in-place archive updates trigger refreshes in both PostgreSQL and Parquet.
-    Falls back to ``regimes-tributarios`` when no remote version metadata exists.
-    """
-    versioned = sorted((rf.name, rf.version_token) for rf in remote_files if rf.version_token)
-    if not versioned:
-        return ECF_DIRECTORY
-    payload = "\n".join(f"{name}\t{token}" for name, token in versioned).encode("utf-8")
+    """Include every filename even when the server omits version metadata."""
+    versions = sorted((rf.name, rf.version_token) for rf in remote_files)
+    payload = json.dumps(versions, separators=(",", ":")).encode("utf-8")
     digest = hashlib.sha256(payload).hexdigest()[:12]
     return f"{ECF_DIRECTORY}@{digest}"
 
@@ -470,13 +463,25 @@ def main(cfg: Config | None = None) -> None:
                 else:
                     remote_directory = downloader.get_latest_directory()
                 tracking_directory = remote_directory
-                all_files = downloader.get_directory_files(remote_directory)
+                all_files = [
+                    name
+                    for name in downloader.get_directory_files(remote_directory)
+                    if get_zip_file_type(name) != ECF_FILE_TYPE
+                ]
                 unsupported = [name for name in all_files if get_zip_file_type(name) is None]
 
             if unsupported:
                 logger.warning("Skipping unsupported source files: %s", ", ".join(unsupported))
-            if is_ecf and not all_files:
-                raise ValueError("No ECF files found")
+            if is_ecf:
+                missing = [
+                    prefix
+                    for prefix in ECF_ZIP_PREFIXES
+                    if not any(name.upper().startswith(prefix) for name in all_files)
+                ]
+                if missing:
+                    raise ValueError(f"Incomplete ECF listing, missing archives: {', '.join(missing)}")
+                if db:
+                    db.prepare_ecf_release(ECF_DIRECTORY, tracking_directory)
 
             if is_parquet:
                 from parquet_writer import ParquetWriter
