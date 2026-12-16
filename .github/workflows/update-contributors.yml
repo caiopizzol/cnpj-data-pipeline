@@ -26,7 +26,8 @@ jobs:
 
       - name: Update contributors
         if: steps.pending.outputs.open == 'false'
-        uses: akhilmhdh/contributors-readme-action@83ea0b4f1ac928fbfe88b9e8460a932a528eb79f # v2.3.11
+        # The v2.3.10 and v2.3.11 bundles emit a second <tbody> instead of closing the first.
+        uses: akhilmhdh/contributors-readme-action@4e8b98bab2d1fb740e4fcecf39b59cd51a126573 # v2.3.9
         with:
           image_size: 50
           use_username: true
