@@ -13,13 +13,14 @@ from tests.integration.support import ROOT, apply_recipe, load_source_fixtures, 
 
 
 @pytest.fixture(scope="session")
-def postgres_available() -> None:
+def postgres_available(request: pytest.FixtureRequest) -> None:
     try:
         with closing(psycopg2.connect(postgres_url(), connect_timeout=3)):
             pass
     except psycopg2.OperationalError as exc:
-        pytest.exit(
-            f"PostgreSQL required. Run just verify for an isolated database or just check-fast. {exc}", returncode=1
+        request.session.shouldfail = "PostgreSQL required"
+        pytest.fail(
+            f"PostgreSQL required. Run just verify for an isolated database or just check-fast. {exc}", pytrace=False
         )
 
 
