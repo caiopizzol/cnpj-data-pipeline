@@ -1,9 +1,39 @@
+import runpy
 import subprocess
+import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from scripts.check_python import main, violations
+
+CHECK = Path(__file__).resolve().parents[1] / "scripts/check_python.py"
+
+
+def test_guard_checks_staged_stub(repository: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    stub = Path("partial file.pyi")
+    stub.write_text("x: int  # hidden")
+    subprocess.run(["git", "add", stub], check=True)
+    stub.write_text("x: int")
+    assert main() == 0
+    monkeypatch.setattr(sys, "argv", [str(CHECK), "--staged"])
+    with pytest.raises(SystemExit) as error:
+        runpy.run_path(str(CHECK), run_name="__main__")
+    assert error.value.code == 1
+    subprocess.run(["git", "add", stub], check=True)
+    stub.write_text("# unstaged")
+    assert main(staged=True) == 0
+
+
+def test_unreadable_files_do_not_stop_the_scan(repository: None, capsys: pytest.CaptureFixture[str]) -> None:
+    Path("denied.py").touch()
+    Path("other.py").touch()
+    with patch("tokenize.open", side_effect=[PermissionError("unreadable"), LookupError("encoding")]):
+        assert main() == 1
+    errors = capsys.readouterr().err
+    assert "denied.py: unreadable" in errors
+    assert "other.py: encoding" in errors
 
 
 @pytest.mark.parametrize("comment", ["# note", "# noqa", "# type: ignore", "# pyright: ignore", "# fmt: off"])

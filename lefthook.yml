@@ -6,7 +6,7 @@ pre-push:
 pre-commit:
   commands:
     guards:
-      run: uv run --frozen python scripts/check_python.py
+      run: uv run --frozen python scripts/check_python.py --staged
     typecheck:
       run: uv run --frozen pyright
     ruff:
