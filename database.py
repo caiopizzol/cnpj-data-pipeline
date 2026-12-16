@@ -6,6 +6,7 @@ import time
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
+from threading import Lock
 
 import polars as pl
 import psycopg2
@@ -46,6 +47,7 @@ class Database:
         self.database_url = database_url
         self.retry_attempts = retry_attempts
         self._pk_cache: dict[str, list[str]] = {}
+        self._replace_lock = Lock()
         self._truncated_tables: set[str] = set(pre_truncated) if pre_truncated else set()
         self.conn: connection | None = None
 
@@ -189,7 +191,7 @@ class Database:
             conn.commit()
 
     def truncate_tables(self, table_names: set[str]):
-        """Truncate tables in one statement, so none is emptied if any is blocked. Used before parallel replace."""
+        """Truncate tables in one statement, so none is emptied if any is blocked."""
         if not table_names:
             return
         conn = self.connect()
@@ -201,6 +203,11 @@ class Database:
     def preserve_tables(self, tables: set[str]) -> None:
         """Keep completed shards when resuming a replace load."""
         self._truncated_tables.update(tables)
+
+    def share_replacements(self, parent: "Database") -> None:
+        """Coordinate the first committed batch across independent worker connections."""
+        self._replace_lock = parent._replace_lock
+        self._truncated_tables = parent._truncated_tables
 
     def bulk_upsert(self, df: pl.DataFrame, table_name: str, columns: list[str]):
         """Bulk upsert using temp table + COPY."""
@@ -234,20 +241,21 @@ class Database:
         if df.is_empty():
             return
 
-        conn = self.connect()
-        first_batch = table_name not in self._truncated_tables
-        try:
-            if first_batch:
-                with conn.cursor() as cur:
-                    cur.execute(f"TRUNCATE TABLE {table_name}")
-            self.bulk_upsert(df, table_name, columns)
-        except Exception:
-            conn.rollback()
-            raise
+        with self._replace_lock:
+            if table_name not in self._truncated_tables:
+                conn = self.connect()
+                try:
+                    with conn.cursor() as cur:
+                        cur.execute(f"TRUNCATE TABLE {table_name}")
+                    self.bulk_upsert(df, table_name, columns)
+                except Exception:
+                    conn.rollback()
+                    raise
+                self._truncated_tables.add(table_name)
+                logger.info(f"Truncated {table_name}")
+                return
 
-        if first_batch:
-            self._truncated_tables.add(table_name)
-            logger.info(f"Truncated {table_name}")
+        self.bulk_upsert(df, table_name, columns)
 
     def _copy_dataframe(self, cur: cursor, df: pl.DataFrame, table_name: str, columns: list[str]):
         """COPY a DataFrame to the supplied destination table using Polars CSV."""

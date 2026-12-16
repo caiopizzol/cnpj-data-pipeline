@@ -855,13 +855,13 @@ class TestParallelProcessing:
 
 
 class TestPreTruncation:
-    """Test pre-truncation logic for parallel replace strategy."""
+    """Test when parallel workers can truncate tables."""
 
     @patch("main.pg_worker")
     @patch("database.Database")
     @patch("main.Downloader")
     @patch("main.parse_args")
-    def test_replace_strategy_pre_truncates(
+    def test_replace_strategy_defers_truncation(
         self,
         mock_args: MagicMock,
         mock_downloader_cls: MagicMock,
@@ -869,7 +869,7 @@ class TestPreTruncation:
         mock_pg_worker: MagicMock,
         cfg: Config,
     ) -> None:
-        """With workers > 1 and replace strategy, tables should be truncated before workers."""
+        """Parallel replace coordinates truncation at the first valid batch."""
         mock_args.return_value = MagicMock(list=False, month=None, force=False)
         cfg = replace(
             cfg,
@@ -893,12 +893,10 @@ class TestPreTruncation:
 
         main(cfg=cfg)
 
-        mock_member(mock_db, "truncate_tables").assert_called_once_with({"empresas"})
-
+        mock_member(mock_db, "truncate_tables").assert_not_called()
+        assert mock_pg_worker.call_count == 2
         for call in mock_pg_worker.call_args_list:
-            args: tuple[object, ...] = call.args
-            pre_truncated_arg = msgspec.convert(args[4], type=set[str])
-            assert "empresas" in pre_truncated_arg
+            assert call.kwargs["replace_from"] is mock_db
 
     @patch("main.pg_worker")
     @patch("database.Database")
