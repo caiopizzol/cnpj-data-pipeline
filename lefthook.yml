@@ -23,4 +23,4 @@ pre-commit:
       glob: "*.py"
       run: uv run ruff format --check .
     pytest:
-      run: uv run pytest
+      run: sh scripts/test-fast.sh

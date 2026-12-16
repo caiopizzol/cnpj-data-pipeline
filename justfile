@@ -50,7 +50,7 @@ check:
 
 check-fast: lint typecheck
     uv run --frozen ruff format --check .
-    uv run --frozen pytest --ignore=tests/integration --ignore=tests/test_docker_recovery.py --junitxml=.verification/fast.xml
+    sh scripts/test-fast.sh
 
 verify:
     sh scripts/with-postgres.sh "{{just_executable()}}" check
