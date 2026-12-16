@@ -187,3 +187,11 @@ def test_check_digits_distinguishes_invalid_text_and_wrong_column_types() -> Non
     cursor.__iter__ = MagicMock(return_value=iter([("00000000", "0001", None)]))
     with pytest.raises(ValueError, match="Expected text"):
         report_module.measure_cnpj_check_digits(conn)
+
+
+def test_missing_database_url_reports_to_stderr(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    assert report_module.main([]) == 1
+    assert capsys.readouterr().err == "DATABASE_URL not set\n"

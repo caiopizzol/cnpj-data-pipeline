@@ -1699,3 +1699,19 @@ def test_truncated_ecf_row_preserves_previous_export(cfg: Config, tmp_path: Path
             main(cfg)
         assert error.value.code == 1
         assert (table.read_bytes(), manifest.read_bytes()) == previous
+
+
+def test_missing_output_writer_fails_before_processing(cfg: Config, caplog: pytest.LogCaptureFixture) -> None:
+    cfg.output_format = "parquet"
+    with (
+        patch("sys.argv", ["cnpj-pipeline"]),
+        patch.object(Downloader, "get_latest_directory", return_value="2026-12"),
+        patch.object(Downloader, "get_directory_files", return_value=["Empresas0.zip"]),
+        patch("parquet_writer.ParquetWriter", return_value=None),
+        patch("main.run_postgres") as postgres,
+        pytest.raises(SystemExit) as error,
+    ):
+        main(cfg)
+    assert error.value.code == 1
+    assert "No output selected" in caplog.text
+    postgres.assert_not_called()
