@@ -31,12 +31,8 @@ class TestCnpjExpectedDV:
     @pytest.mark.parametrize(
         "first_12,expected",
         [
-            # Banco do Brasil S.A. matriz: CNPJ 00.000.000/0001-91
             ("000000000001", "91"),
-            # Petrobras matriz: 33.000.167/0001-01
             ("330001670001", "01"),
-            # Receita Federal as a known publicly-listed entity:
-            # 00.394.460/0058-87 (Ministério da Fazenda - SP)
             ("003944600058", "87"),
         ],
     )
@@ -44,13 +40,9 @@ class TestCnpjExpectedDV:
         assert cnpj_expected_dv(first_12) == expected
 
     def test_alphanumeric_official_example(self) -> None:
-        # Receita Federal's published alphanumeric example: 12.ABC.345/01DE-35.
-        # Stem 12ABC34501DE -> check digits 35 under the ord(c)-48 valuation.
         assert cnpj_expected_dv("12ABC34501DE") == "35"
 
     def test_rejects_lowercase_and_symbols(self) -> None:
-        # The stem alphabet is uppercase 0-9/A-Z only; lowercase and
-        # punctuation are not valid characters.
         with pytest.raises(ValueError):
             cnpj_expected_dv("0000000000a1")
         with pytest.raises(ValueError):
@@ -60,14 +52,14 @@ class TestCnpjExpectedDV:
         with pytest.raises(ValueError):
             cnpj_expected_dv("12345")
         with pytest.raises(ValueError):
-            cnpj_expected_dv("00000000000012")  # 14 not 12
+            cnpj_expected_dv("00000000000012")
 
     @pytest.mark.parametrize(
         "stem,expected",
         [
-            ("000000000000", "00"),  # Both weighted sums have remainder 0.
-            ("000000000006", "04"),  # First weighted sum has remainder 1.
-            ("000000000018", "30"),  # Second weighted sum has remainder 1.
+            ("000000000000", "00"),
+            ("000000000006", "04"),
+            ("000000000018", "30"),
         ],
     )
     def test_zero_digits_for_remainders_zero_and_one(self, stem: str, expected: str) -> None:

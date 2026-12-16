@@ -20,7 +20,6 @@ class TestDataQualityReportMeasurements:
         ):
             assert label in results, f"missing orphan check: {label}"
 
-        # crafted empresa 99000004 carries qualificacao_responsavel '36'
         assert results["empresas.qualificacao_responsavel ∉ qualificacoes_socios"] >= 1
 
     @pytest.mark.usefixtures("reference_domains_enriched")

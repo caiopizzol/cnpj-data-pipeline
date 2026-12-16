@@ -39,8 +39,6 @@ class TestRecipeEmpresasBuscaNomeCounts:
             cur.execute("SELECT kind, SUM(total) FROM empresas_busca_nome_counts GROUP BY kind")
             per_kind = dict(cur.fetchall())
 
-        # SUM is returned as Decimal by psycopg2; coerce to int for the
-        # equality comparison.
         for kind in ("uf", "uf_municipio", "uf_cnae"):
             assert int(per_kind[kind]) == base, f"{kind} sums to {per_kind[kind]}, expected {base}"
 

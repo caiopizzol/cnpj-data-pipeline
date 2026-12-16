@@ -13,9 +13,6 @@ from psycopg2.extensions import connection, cursor
 
 logger = logging.getLogger(__name__)
 
-# Scoped DDL for upgrading an already bootstrapped cadastral database when
-# --ecf runs, without replaying CREATE INDEX IF NOT EXISTS on cadastral tables
-# (which requires table ownership in PostgreSQL). Kept in sync with initial.sql.
 ECF_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS regimes_tributarios (
     ano INTEGER NOT NULL,
@@ -122,16 +119,12 @@ class Database:
             cur.execute("CREATE TEMP TABLE ecf_stage (LIKE regimes_tributarios INCLUDING DEFAULTS) ON COMMIT DROP")
             yield
 
-            # A correction can change the primary key. Remove obsolete keys even
-            # in the default mode, keeping the previous snapshot readable until commit.
             if replace:
                 cur.execute("TRUNCATE TABLE regimes_tributarios")
             else:
                 cur.execute("LOCK TABLE regimes_tributarios IN SHARE ROW EXCLUSIVE MODE")
                 cur.execute("DELETE FROM regimes_tributarios")
 
-            # DISTINCT collapses exact copies across archives. Different counts
-            # for one key violate the target PK and roll back the entire release.
             cur.execute(
                 """INSERT INTO regimes_tributarios
                        (ano, cnpj, cnpj_basico, cnpj_da_scp, forma_de_tributacao, quantidade_de_escrituracoes)
@@ -211,16 +204,13 @@ class Database:
 
         try:
             with conn.cursor() as cur:
-                # 1. Create temp table
                 cur.execute(
                     f"CREATE TEMP TABLE {temp_table} "
                     f"(LIKE {table_name} INCLUDING DEFAULTS INCLUDING STORAGE) ON COMMIT DROP"
                 )
 
-                # 2. COPY to temp
                 self._copy_dataframe(cur, df, temp_table, columns)
 
-                # 3. Upsert from temp to main
                 primary_keys = self._get_primary_keys(cur, table_name)
                 self._upsert_from_temp(cur, temp_table, table_name, columns, primary_keys)
 

@@ -1,0 +1,88 @@
+import runpy
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from scripts.check_python import main, violations
+
+CHECK = Path(__file__).resolve().parents[1] / "scripts/check_python.py"
+
+
+def test_guard_checks_staged_stub(repository: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    stub = Path("partial file.pyi")
+    stub.write_text("x: int  # hidden")
+    subprocess.run(["git", "add", stub], check=True)
+    stub.write_text("x: int")
+    assert main() == 0
+    monkeypatch.setattr(sys, "argv", [str(CHECK), "--staged"])
+    with pytest.raises(SystemExit) as error:
+        runpy.run_path(str(CHECK), run_name="__main__")
+    assert error.value.code == 1
+    subprocess.run(["git", "add", stub], check=True)
+    stub.write_text("# unstaged")
+    assert main(staged=True) == 0
+
+
+def test_failed_staged_read_does_not_stop_the_scan(capsys: pytest.CaptureFixture[str]) -> None:
+    failure = subprocess.CalledProcessError(128, ["git", "show", ":missing.py"])
+    with patch("subprocess.check_output", side_effect=[b"missing.py\0next.pyi\0", failure, b"# comment"]):
+        assert main(staged=True) == 1
+    errors = capsys.readouterr().err
+    assert "missing.py: " in errors
+    assert "next.pyi:1: Remove this comment" in errors
+
+
+def test_unreadable_files_do_not_stop_the_scan(repository: None, capsys: pytest.CaptureFixture[str]) -> None:
+    Path("denied.py").touch()
+    Path("other.py").touch()
+    with patch("tokenize.open", side_effect=[PermissionError("unreadable"), LookupError("encoding")]):
+        assert main() == 1
+    errors = capsys.readouterr().err
+    assert "denied.py: unreadable" in errors
+    assert "other.py: encoding" in errors
+
+
+@pytest.mark.parametrize("comment", ["# note", "# noqa", "# type: ignore", "# pyright: ignore", "# fmt: off"])
+def test_rejects_comments(comment: str) -> None:
+    assert list(violations(f"x = 1  {comment}"))
+
+
+def test_shebang_and_literal_hashes() -> None:
+    assert not list(violations('#!/usr/bin/env python3\nx = "# not a comment"'))
+    assert list(violations("x = 1\n#! misplaced"))
+    assert list(violations("#!/usr/bin/env python3  # noqa"))
+
+
+@pytest.fixture
+def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in subprocess.check_output(["git", "rev-parse", "--local-env-vars"], text=True).splitlines():
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(tmp_path)
+    subprocess.run(["git", "init", "-q"], check=True)
+
+
+def test_scans_tracked_and_new_python_files(repository: None, capsys: pytest.CaptureFixture[str]) -> None:
+    Path("tracked.py").write_text("x = 1\n# comment")
+    subprocess.run(["git", "add", "tracked.py"], check=True)
+    Path("new file.pyi").write_text("# comment")
+    Path(".gitignore").write_text("ignored.py\n")
+    Path("ignored.py").write_text("# comment")
+    assert main() == 1
+    errors = capsys.readouterr().err
+    assert "tracked.py:2:" in errors
+    assert "new file.pyi:1:" in errors
+    Path("tracked.py").unlink()
+    Path("new file.pyi").unlink()
+    assert main() == 0
+
+
+def test_reports_invalid_source_and_continues(repository: None, capsys: pytest.CaptureFixture[str]) -> None:
+    Path("broken.py").write_text("values = (\n")
+    Path("other.py").write_text("# note")
+    assert main() == 1
+    errors = capsys.readouterr().err
+    assert "broken.py:" in errors
+    assert "other.py:1:" in errors

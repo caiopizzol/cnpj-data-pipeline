@@ -126,8 +126,6 @@ class TestRecipeSociosDetalhe:
             """)
             assert fetch_row(cur)[0] == 0, "a raw column was mutated"
 
-            # The placeholder qualificacao '00' is present and kept raw (a real
-            # description may or may not exist; the point is the code is not nulled).
             cur.execute("SELECT COUNT(*) FROM socios_detalhe WHERE qualificacao_do_representante_legal = '00'")
             assert fetch_row(cur)[0] > 0, "fixtures no longer exercise the representante placeholder '00'"
 

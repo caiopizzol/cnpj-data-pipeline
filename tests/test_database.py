@@ -103,7 +103,7 @@ class TestConnect:
         with pytest.raises(psycopg2.OperationalError):
             db.connect()
 
-        assert mock_connect.call_count == 3  # default retry_attempts
+        assert mock_connect.call_count == 3
 
 
 class TestDisconnect:
@@ -118,7 +118,7 @@ class TestDisconnect:
         assert connected_db.conn is None
 
     def test_noop_when_not_connected(self, db: DatabaseProbe) -> None:
-        db.disconnect()  # Should not raise
+        db.disconnect()
 
 
 class TestEnsureSchema:
@@ -261,17 +261,12 @@ class TestBulkUpsert:
         connected_db.bulk_upsert(df, "cnaes", ["codigo", "descricao"])
 
         calls = mock_cur.execute.call_args_list
-        # 1. CREATE TEMP TABLE
         assert "CREATE TEMP TABLE" in calls[0][0][0]
-        # 2. COPY (via copy_expert)
         mock_cur.copy_expert.assert_called_once()
         assert "COPY" in mock_cur.copy_expert.call_args[0][0]
-        # 3. PK lookup
         assert "pg_index" in calls[1][0][0]
-        # 4. INSERT ... ON CONFLICT
         assert "INSERT INTO cnaes" in calls[2][0][0]
         assert "ON CONFLICT" in calls[2][0][0]
-        # 5. Commit
         cast(MagicMock, connected_db.conn).commit.assert_called_once()
 
     def test_rollback_on_error(self, connected_db: DatabaseProbe) -> None:
@@ -332,7 +327,6 @@ class TestBulkInsert:
         connected_db.bulk_insert(df, "cnaes", ["codigo"])
 
         calls = [c[0][0] for c in mock_cur.execute.call_args_list]
-        # Specifically the target table must not be re-truncated.
         assert not any("TRUNCATE TABLE cnaes" in c for c in calls)
 
     def test_rollback_on_error(self, connected_db: DatabaseProbe) -> None:
@@ -360,7 +354,6 @@ class TestGetPrimaryKeys:
 
         assert result1 == ["cnpj_basico", "cnpj_ordem"]
         assert result2 == ["cnpj_basico", "cnpj_ordem"]
-        # SQL only called once — second call uses cache
         assert mock_cur.execute.call_count == 1
 
 

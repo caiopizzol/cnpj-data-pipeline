@@ -36,10 +36,6 @@ logger = logging.getLogger(__name__)
 ROW_GROUP_SIZE = 100_000
 COMPRESSION = "zstd"
 
-# Version of the exported table/column layout. Both typed and string output
-# currently use this version; consumers must inspect Parquet field types
-# to distinguish them. This is not a fingerprint of the physical schema.
-# v2: socios gains socio_id (UUID), deterministic primary key (issue #78).
 SCHEMA_VERSION = "2"
 
 
@@ -147,7 +143,6 @@ class ParquetWriter:
 
     def _deduplicate_ecf(self, partial: Path) -> int:
         """Reconcile mixed regimes repeated across ZIPs before publishing the table."""
-        # Year belongs to the primary key, so only one tax year needs to fit in memory.
         source = pl.scan_parquet(partial)
         years = source.select(pl.col("ano").unique().sort()).collect()["ano"]
         if years.null_count():

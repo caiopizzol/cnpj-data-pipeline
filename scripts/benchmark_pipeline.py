@@ -65,7 +65,6 @@ def prepare(config: Config, month: str, archive: str, rows: int) -> dict[str, ob
         raise ValueError("Sample rows must be positive")
     root = Path(config.temp_dir).resolve()
     root.parent.mkdir(parents=True, exist_ok=True)
-    # Keep the lock file so contenders always lock the same inode.
     with root.with_name(f".{root.name}.prepare.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return _prepare(replace(config, temp_dir=str(root), keep_files=True), month, archive, rows)

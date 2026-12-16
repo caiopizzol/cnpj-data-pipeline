@@ -4,7 +4,6 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
 
 jobs:
   check:
@@ -35,6 +34,9 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --frozen
+
+      - name: Python guards
+        run: sh scripts/lint.sh
 
       - name: Lint
         run: uv run --frozen ruff check .

@@ -47,7 +47,7 @@ def config(tmp_path: Path):
         database_url="postgresql://test",
         temp_dir=str(tmp_path),
         retry_attempts=3,
-        retry_delay=0,  # No delay in tests
+        retry_delay=0,
         connect_timeout=5,
         read_timeout=10,
         keep_files=False,
@@ -152,7 +152,6 @@ class TestFilePatternMatching:
 
         for filename, expected in test_cases:
             filename_upper = filename.upper()
-            # This replicates the logic from _download_and_extract method
             is_cnpj_file = any(pattern in filename_upper for pattern in CNPJ_FILE_PATTERNS)
             assert is_cnpj_file == expected, f"File {filename} matching should be {expected}"
 
@@ -268,11 +267,9 @@ class TestDownloadAndExtract:
 
     def test_retries_on_failure_then_succeeds(self, downloader: DownloadProbe, tmp_path: Path) -> None:
         """Test that download retries on failure and succeeds on later attempt."""
-        # Create a valid ZIP with a CNPJ file
         zip_content = _create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test"})
 
         with patch("requests.get") as mock_get:
-            # Fail twice, succeed on third
             mock_response = MagicMock()
             mock_response.headers = {"content-length": str(len(zip_content))}
             mock_response.iter_content = MagicMock(return_value=[zip_content])
@@ -297,7 +294,6 @@ class TestDownloadAndExtract:
             with pytest.raises(requests.exceptions.Timeout):
                 downloader.download_and_extract("2024-03", "Cnaes.zip")
 
-            # Should have tried 3 times (retry_attempts=3)
             assert mock_get.call_count == 3
 
     def test_handles_corrupt_zip(self, downloader: DownloadProbe, tmp_path: Path) -> None:
@@ -334,7 +330,6 @@ class TestDownloadAndExtract:
 
             result = downloader.download_and_extract("2024-03", "Test.zip")
 
-            # Should extract CNAECSV and ESTABELE, but not README.txt
             assert len(result) == 2
             names = [r.name for r in result]
             assert "CNAECSV.D51213" in names
@@ -411,7 +406,6 @@ class TestDownloadAndExtract:
                     chunks=[zip_content[:split_at], requests.exceptions.Timeout("stalled stream")],
                     headers={"content-length": str(len(zip_content))},
                 ),
-                # The retry resumes but receives nothing: no progress, budget exhausted.
                 _ScriptedResponse(
                     chunks=[requests.exceptions.Timeout("stalled again")],
                     headers={
@@ -518,8 +512,6 @@ class TestDownloadAndExtract:
                 ),
             ]
             + [
-                # Productive attempts reset the budget; only these two
-                # empty-handed retries count against retry_attempts=2.
                 _ScriptedResponse(
                     chunks=[],
                     headers={
@@ -736,7 +728,6 @@ class TestCachedDownload:
             keep_files=True,
         )
 
-        # Pre-create a valid ZIP file
         zip_path = tmp_path / "2024-03.Cnaes.zip"
         with zipfile.ZipFile(zip_path, "w") as zf:
             zf.writestr("CNAECSV.D51213", "0111301;Test")
@@ -746,7 +737,6 @@ class TestCachedDownload:
         with patch("requests.get") as mock_get:
             result = downloader.download_and_extract("2024-03", "Cnaes.zip")
 
-            # Should not have made any HTTP requests
             mock_get.assert_not_called()
             assert len(result) == 1
 
@@ -1102,7 +1092,6 @@ class TestResumeEdgeCases:
         scripted_get = _ScriptedGet(
             [
                 _ScriptedResponse(
-                    # An empty leading chunk exercises the keep-alive skip.
                     chunks=[b"", zip_content],
                     headers={"content-length": str(len(zip_content))},
                 )
@@ -1195,8 +1184,6 @@ class TestResumeEdgeCases:
     ) -> None:
         downloader.config.retry_attempts = 1
         zip_content = bytearray(_create_test_zip(tmp_path, {"CNAECSV.D51213": "0111301;Test-payload-long-enough"}))
-        # Flip a byte inside the member payload: the archive structure stays
-        # readable, but testzip() reports the CRC mismatch.
         marker = zip_content.find(b"0111301")
         zip_content[marker] ^= 0xFF
         scripted_get = _ScriptedGet(
@@ -1420,7 +1407,7 @@ class TestRetryBudgetResetsOnProgress:
         result = downloader.download_and_extract("2024-03", "Cnaes.zip")
 
         assert len(result) == 1
-        assert len(scripted_get.calls) == 4  # 3 stalls survived a budget of 2
+        assert len(scripted_get.calls) == 4
 
     def test_consecutive_no_progress_stalls_still_exhaust_the_budget(
         self, downloader: DownloadProbe, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -1528,7 +1515,7 @@ class TestAttemptLevelConcurrency:
                 logging.getLogger(__name__).debug,
             )
 
-        assert sleeps == [40, 80, 120]  # 40*2^2=160 capped at MAX_RETRY_BACKOFF_SECONDS
+        assert sleeps == [40, 80, 120]
 
     def test_stall_is_recorded_while_the_permit_is_still_held(
         self, downloader: DownloadProbe, monkeypatch: pytest.MonkeyPatch
@@ -2041,7 +2028,6 @@ class TestEcfRootDownload:
                     f"2024,00.000.00{calls}/0001-00,0,LUCRO REAL,{calls}\n",
                 )
 
-        # 1. Initial download caches ZIP + version sidecar
         dl1 = DownloadProbe(config, share_token=config.ecf_share_token)
         with (
             patch("requests.request", return_value=MagicMock(content=propfind_xml("etag-v1"), status_code=207)),
@@ -2051,7 +2037,6 @@ class TestEcfRootDownload:
             dl1.download_file("", "entidades-lucro-real.zip")
         assert calls == 1
 
-        # 2. Same ETag reuses cached ZIP
         dl2 = DownloadProbe(config, share_token=config.ecf_share_token)
         with (
             patch("requests.request", return_value=MagicMock(content=propfind_xml("etag-v1"), status_code=207)),
@@ -2061,7 +2046,6 @@ class TestEcfRootDownload:
             dl2.download_file("", "entidades-lucro-real.zip")
         assert calls == 1
 
-        # 3. Changed ETag invalidates cache and downloads new archive
         dl3 = DownloadProbe(config, share_token=config.ecf_share_token)
         with (
             patch("requests.request", return_value=MagicMock(content=propfind_xml("etag-v2"), status_code=207)),
@@ -2071,7 +2055,6 @@ class TestEcfRootDownload:
             dl3.download_file("", "entidades-lucro-real.zip")
         assert calls == 2
 
-        # 4. force_download=True bypasses valid cache even when ETag matches
         dl4 = DownloadProbe(config, share_token=config.ecf_share_token, force_download=True)
         with (
             patch("requests.request", return_value=MagicMock(content=propfind_xml("etag-v2"), status_code=207)),
@@ -2108,7 +2091,6 @@ class TestEcfRootDownload:
                     "2024,00.000.001/0001-00,0,LUCRO REAL,1\n",
                 )
 
-        # Same ETag preserves partial for resume
         dl_same = DownloadProbe(config, share_token=config.ecf_share_token)
         with (
             patch("requests.request", return_value=MagicMock(content=propfind_xml("etag-v1"), status_code=207)),
@@ -2119,7 +2101,6 @@ class TestEcfRootDownload:
         assert saw_existing_partial == [True]
         assert not part_version.exists()
 
-        # Changed ETag discards stale partial before starting download
         part_path.write_bytes(b"stale partial bytes from v1")
         part_version.write_text("etag-v1", encoding="utf-8")
         saw_existing_partial.clear()

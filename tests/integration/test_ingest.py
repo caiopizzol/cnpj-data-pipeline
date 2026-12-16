@@ -29,16 +29,13 @@ class TestFullPipeline:
 
     def test_upsert_idempotency(self, test_db: Database) -> None:
         """Loading the same data twice should not create duplicates."""
-        # Get counts after first load
         counts_before = {table: count_rows(test_db, table) for table in EXPECTED_COUNTS}
 
-        # Load again
         for fixture_name in PROCESSING_ORDER:
             fixture_path = FIXTURES_DIR / fixture_name
             for batch, table_name, columns in process_file(fixture_path, batch_size=500000):
                 test_db.bulk_upsert(batch, table_name, columns)
 
-        # Counts should be identical
         for table, before in counts_before.items():
             after = count_rows(test_db, table)
             assert after == before, f"{table}: {before} rows before, {after} after (duplicates created)"
@@ -46,17 +43,14 @@ class TestFullPipeline:
     def test_data_integrity(self, test_db: Database) -> None:
         """Verify data was loaded correctly — spot check key fields."""
         with test_db.connect().cursor() as cur:
-            # CNAE codes should be 7 chars
             cur.execute("SELECT codigo FROM cnaes LIMIT 1")
             codigo = fetch_row(cur)[0]
             assert len(codigo) == 7, f"CNAE code wrong length: {codigo}"
 
-            # Country codes should be 3 chars (padded)
             cur.execute("SELECT DISTINCT pais FROM estabelecimentos WHERE pais IS NOT NULL LIMIT 5")
             for (pais,) in cur.fetchall():
                 assert len(pais) == 3, f"Country code not padded: {pais}"
 
-            # Capital social should be numeric (not Brazilian format)
             cur.execute("SELECT capital_social FROM empresas WHERE capital_social IS NOT NULL LIMIT 1")
             capital = fetch_row(cur)[0]
             assert isinstance(capital, float), f"Capital social not float: {capital}"
@@ -72,13 +66,11 @@ class TestFullPipeline:
 
     def test_replace_strategy(self, test_db: Database) -> None:
         """Loading with bulk_insert should truncate and reload cleanly."""
-        # Load with replace strategy
         for fixture_name in PROCESSING_ORDER:
             fixture_path = FIXTURES_DIR / fixture_name
             for batch, table_name, columns in process_file(fixture_path, batch_size=500000):
                 test_db.bulk_insert(batch, table_name, columns)
 
-        # Verify data is still there (not empty after truncate)
         for table, expected in EXPECTED_COUNTS.items():
             actual = count_rows(test_db, table)
             assert actual == expected, f"{table}: expected {expected} rows after replace, got {actual}"
@@ -99,15 +91,11 @@ class TestFullPipeline:
         all_batches = list(process_file(fixture_path, batch_size=500000))
         assert len(all_batches) > 0, "fixture produced no batches"
 
-        # First pass: truncate + load (fast path)
         for batch, table_name, columns in all_batches:
             test_db.bulk_insert(batch, table_name, columns)
         count_after_first = count_rows(test_db, "estabelecimentos")
         assert count_after_first > 0
 
-        # Second pass: same data, should hit the overlap path. The fix
-        # makes this complete without raising; the row count stays stable
-        # because every (basico, ordem, dv) already exists.
         for batch, table_name, columns in all_batches:
             test_db.bulk_insert(batch, table_name, columns)
         count_after_second = count_rows(test_db, "estabelecimentos")

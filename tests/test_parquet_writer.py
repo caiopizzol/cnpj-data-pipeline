@@ -177,7 +177,7 @@ class TestWriteManifest:
         manifest = writer.write_manifest()
 
         assert "pipelineVersion" in manifest
-        assert manifest["pipelineVersion"]  # non-empty
+        assert manifest["pipelineVersion"]
         assert "schemaVersion" in manifest
         assert manifest["schemaVersion"] == "2"
 
@@ -231,7 +231,7 @@ class TestThreadSafety:
         assert not errors, f"Errors during concurrent writes: {errors}"
 
         table = pl.read_parquet(str(output_dir / "cnaes.parquet"))
-        assert table.height == 1000  # 10 threads x 100 rows
+        assert table.height == 1000
         assert writer.stats["cnaes"].rows == 1000
 
 

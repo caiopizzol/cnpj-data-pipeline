@@ -27,7 +27,6 @@ def test_docker_recovers_incomplete_zip(
     image = IMAGE
     assert image
     base_url, _, downloads = source_server
-    # No availability skip: a requested Docker check must fail if PostgreSQL is missing.
     with database(f"cnpj_docker_{uuid4().hex}") as db:
 
         def run() -> subprocess.CompletedProcess[str]:

@@ -93,13 +93,12 @@ class TestTransform:
 
     def test_transform_zero_dates_to_none_estabelecimentos(self) -> None:
         """Test that '0' and '00000000' dates become None for estabelecimentos."""
-        # Create test dataframe with date columns
         df = pl.DataFrame(
             {
                 "cnpj_basico": ["12345678"],
                 "data_situacao_cadastral": ["0"],
                 "data_inicio_atividade": ["00000000"],
-                "data_situacao_especial": ["20230101"],  # Valid date should remain
+                "data_situacao_especial": ["20230101"],
             }
         )
 
@@ -177,7 +176,6 @@ class TestTransform:
 
         result = transform(df, "CNAECSV")
 
-        # DataFrame should be unchanged for file types without date transformations
         assert result.equals(df)
 
     def test_transform_mixed_date_values(self) -> None:
@@ -192,7 +190,6 @@ class TestTransform:
 
         result = transform(df, "SIMPLESCSV")
 
-        # Check expected transformations
         expected_opcao = [None, "20230101", None, None]
         expected_exclusao = ["20240101", None, "20230615", None]
 
@@ -260,13 +257,13 @@ class TestTransform:
             {
                 "cnpj_basico": ["1", "2", "3", "4", "5", "6", "7"],
                 "cep": [
-                    "1005010",  # 7-digit numeric → padded
-                    "01005010",  # already 8 digits → unchanged
-                    "13045000",  # 8-digit, no leading zero → unchanged
-                    "0",  # single-char sentinel → unchanged
-                    "       0",  # whitespace sentinel → unchanged
-                    "0000ABCD",  # 8-char non-digit → unchanged
-                    None,  # null → unchanged
+                    "1005010",
+                    "01005010",
+                    "13045000",
+                    "0",
+                    "       0",
+                    "0000ABCD",
+                    None,
                 ],
             }
         )
@@ -295,8 +292,8 @@ class TestTransform:
                 "cnpj_da_scp": [
                     "0",
                     None,
-                    "3477793000122",  # 13-digit numeric SCP missing leading zero
-                    "00.394.460/0058-87",  # formatted 14-digit SCP
+                    "3477793000122",
+                    "00.394.460/0058-87",
                 ],
                 "forma_de_tributacao": [
                     " LUCRO REAL ",
@@ -452,7 +449,7 @@ class TestSocioId:
 
         result = transform(df, "SOCIOCSV")
 
-        uuid.UUID(result["socio_id"][0])  # raises if not a valid UUID string
+        uuid.UUID(result["socio_id"][0])
 
     @pytest.mark.parametrize(
         "name", ["", "alice", "ação café", "𐐨", "long" * 10_000], ids=["empty", "ascii", "accents", "unicode", "long"]
@@ -477,11 +474,9 @@ class TestValidate:
         with caplog.at_level("WARNING"):
             result = validate(df, "EMPRECSV")
 
-        # Numeric and uppercase-alphanumeric stems are valid and kept as-is.
         assert result["cnpj_basico"][0] == "12345678"
         assert result["cnpj_basico"][1] == "12ABC678"
         assert result["cnpj_basico"][2] == "ABCDEFGH"
-        # Too-short "1234" and lowercase "abcd1234" are flagged but still kept.
         assert "cnpj_basico: 2 invalid" in caplog.text
         assert result["cnpj_basico"][3] == "1234"
 
@@ -511,7 +506,6 @@ class TestValidate:
 
         result = validate(df, "ESTABELE")
 
-        # Logs the invalid "99" but keeps it
         assert result["situacao_cadastral"][2] == "99"
         assert "situacao_cadastral: 1 invalid" in caplog.text
 
@@ -521,7 +515,6 @@ class TestValidate:
 
         result = validate(df, "ESTABELE")
 
-        # Logs invalid "XX" but keeps it
         assert result["uf"][2] == "XX"
         assert "uf: 1 invalid" in caplog.text
 
@@ -560,8 +553,8 @@ class TestValidate:
 
         result = validate(df, "ESTABELE")
 
-        assert result["data_situacao_cadastral"][0] is None  # month 13
-        assert result["data_situacao_cadastral"][1] is None  # day 32
+        assert result["data_situacao_cadastral"][0] is None
+        assert result["data_situacao_cadastral"][1] is None
         assert result["data_situacao_cadastral"][2] == "20230615"
 
     def test_validate_date_impossible_calendar_dates(self) -> None:
@@ -570,11 +563,11 @@ class TestValidate:
 
         result = validate(df, "ESTABELE")
 
-        assert result["data_situacao_cadastral"][0] is None  # Feb 29 non-leap
-        assert result["data_situacao_cadastral"][1] is None  # Apr 31
-        assert result["data_situacao_cadastral"][2] is None  # Feb 30
-        assert result["data_situacao_cadastral"][3] == "20240229"  # Feb 29 leap year — valid
-        assert result["data_situacao_cadastral"][4] == "20230115"  # normal date
+        assert result["data_situacao_cadastral"][0] is None
+        assert result["data_situacao_cadastral"][1] is None
+        assert result["data_situacao_cadastral"][2] is None
+        assert result["data_situacao_cadastral"][3] == "20240229"
+        assert result["data_situacao_cadastral"][4] == "20230115"
 
     def test_validate_date_future_nullified(self) -> None:
         """Test that future dates are nullified."""
@@ -656,7 +649,6 @@ class TestConvertEncoding:
 
     def test_converts_iso_to_utf8(self, tmp_path: Path) -> None:
         """Test that ISO-8859-1 content is correctly converted to UTF-8."""
-        # Create a file with ISO-8859-1 content (Brazilian characters)
         iso_content = "São Paulo;Empresa Ltda;Açúcar\nRio de Janeiro;Comércio;Café"
         iso_file = tmp_path / "test.csv"
         iso_file.write_text(iso_content, encoding="ISO-8859-1")
@@ -664,7 +656,6 @@ class TestConvertEncoding:
         utf8_file = convert_encoding(iso_file)
 
         try:
-            # Read as UTF-8 and verify content
             result = utf8_file.read_text(encoding="UTF-8")
             assert "São Paulo" in result
             assert "Açúcar" in result
@@ -739,7 +730,6 @@ class TestProcessFile:
 
     def test_processes_valid_csv_in_batches(self, tmp_path: Path) -> None:
         """Test that valid CSV is processed and yields correct data."""
-        # Create a small CNAE file (simple 2-column format)
         cnae_file = tmp_path / "CNAECSV.csv"
         content = "0111301;Cultivo de arroz\n0111302;Cultivo de milho\n0111303;Cultivo de trigo"
         cnae_file.write_text(content, encoding="ISO-8859-1")
@@ -755,7 +745,6 @@ class TestProcessFile:
     def test_processes_simples_file(self, tmp_path: Path) -> None:
         """Test that SIMPLES files are processed correctly."""
         simples_file = tmp_path / "F.K03200$W.SIMPLES.CSV.D51213"
-        # 7 columns: cnpj_basico, opcao_pelo_simples, dates (4x)
         content = "12345678;S;20200101;0;N;0;0"
         simples_file.write_text(content, encoding="ISO-8859-1")
 
@@ -764,7 +753,6 @@ class TestProcessFile:
         assert len(results) == 1
         df, table_name, _columns = results[0]
         assert table_name == "dados_simples"
-        # Verify date transformation (0 → None)
         assert df["data_exclusao_do_simples"][0] is None
 
     def test_cleans_up_temp_file(self, tmp_path: Path) -> None:
@@ -772,14 +760,11 @@ class TestProcessFile:
         cnae_file = tmp_path / "CNAECSV.csv"
         cnae_file.write_text("0111301;Test", encoding="ISO-8859-1")
 
-        # Count .utf8.csv files before
         temp_dir = Path(tempfile.gettempdir())
         utf8_files_before = len(list(temp_dir.glob("*.utf8.csv")))
 
-        # Process file
         list(process_file(cnae_file))
 
-        # Count .utf8.csv files after - should be same (cleaned up)
         utf8_files_after = len(list(temp_dir.glob("*.utf8.csv")))
         assert utf8_files_after == utf8_files_before
 
@@ -931,7 +916,6 @@ class TestTypedCasts:
         assert out["data_situacao_cadastral"].dtype == pl.Date
         assert out["data_inicio_atividade"].dtype == pl.Date
         assert out["data_situacao_especial"].dtype == pl.Date
-        # Null preserved
         assert out["data_situacao_cadastral"][1] is None
 
     def test_dates_cast_for_simples_and_socios(self) -> None:
@@ -984,7 +968,6 @@ class TestTypedCasts:
         """Reference tables have no date or numeric columns to cast."""
         df = pl.DataFrame({"codigo": ["0111301"], "descricao": ["Cultivo de arroz"]})
         out = apply_typed_casts(df, "CNAECSV")
-        # Both columns stay Utf8 (no transformations apply to reference tables)
         assert out["codigo"].dtype == pl.Utf8
         assert out["descricao"].dtype == pl.Utf8
 
@@ -998,7 +981,6 @@ class TestTypedCasts:
             }
         )
         out = apply_typed_casts(df, "ESTABELE")
-        # All three columns end up as Date for schema stability across batches
         assert out["data_situacao_cadastral"].dtype == pl.Date
         assert out["data_inicio_atividade"].dtype == pl.Date
         assert out["data_situacao_especial"].dtype == pl.Date
@@ -1032,16 +1014,13 @@ class TestLayoutDriftDetection:
 
     def test_matching_layout_passes(self, tmp_path: Path) -> None:
         """A CSV with the expected column count must validate cleanly."""
-        # SIMPLESCSV expects 7 columns
         f = tmp_path / "good.utf8.csv"
         f.write_text("12345678;S;20200101;0;N;0;0\n", encoding="utf-8")
-        # Should not raise
         check_layout(f, "SIMPLESCSV")
 
     def test_extra_column_raises(self, tmp_path: Path) -> None:
         """If RFB adds a column, we must fail loudly."""
         f = tmp_path / "drift.utf8.csv"
-        # 8 fields instead of expected 7
         f.write_text("12345678;S;20200101;0;N;0;0;EXTRA\n", encoding="utf-8")
         with pytest.raises(LayoutDriftError) as exc:
             check_layout(f, "SIMPLESCSV")
@@ -1050,7 +1029,6 @@ class TestLayoutDriftDetection:
 
     def test_missing_column_raises(self, tmp_path: Path) -> None:
         f = tmp_path / "short.utf8.csv"
-        # 6 fields instead of expected 7
         f.write_text("12345678;S;20200101;0;N;0\n", encoding="utf-8")
         with pytest.raises(LayoutDriftError) as exc:
             check_layout(f, "SIMPLESCSV")
@@ -1060,13 +1038,12 @@ class TestLayoutDriftDetection:
         """Empty CSV: let Polars' NoDataError handle it, don't claim drift."""
         f = tmp_path / "empty.utf8.csv"
         f.write_text("", encoding="utf-8")
-        check_layout(f, "SIMPLESCSV")  # should not raise
+        check_layout(f, "SIMPLESCSV")
 
     def test_process_file_aborts_on_drift(self, tmp_path: Path) -> None:
         """End-to-end: process_file must fail BEFORE yielding any batch
         when the source layout doesn't match."""
         bad = tmp_path / "F.K03200$W.SIMPLES.CSV.D51213"
-        # 8 fields (one extra) - drift
         bad.write_text("12345678;S;20200101;0;N;0;0;BOGUS\n", encoding="ISO-8859-1")
         with pytest.raises(LayoutDriftError):
             list(process_file(bad))

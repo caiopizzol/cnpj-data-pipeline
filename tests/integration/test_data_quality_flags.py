@@ -150,14 +150,12 @@ class TestRecipeDataQualityFlags:
         monthly-missing but enriched-resolved; a spurious code (pais 008) is
         missing under both."""
         with test_db.connect().cursor() as cur:
-            # crafted motivo-32 estabelecimento: monthly-missing, enriched-resolved
             cur.execute(
                 "SELECT motivo_lookup_missing, motivo_enriched_lookup_missing "
                 "FROM data_quality_flags WHERE cnpj_basico = '99000001'"
             )
             assert fetch_row(cur) == (True, False), "motivo 32 should be monthly-missing, enriched-resolved"
 
-            # pais 150 and 994: monthly-missing, enriched-resolved
             cur.execute(
                 "SELECT pais_lookup_missing, pais_enriched_lookup_missing "
                 "FROM data_quality_flags WHERE cnpj_basico IN ('99000002', '99000004') "
@@ -165,7 +163,6 @@ class TestRecipeDataQualityFlags:
             )
             assert cur.fetchall() == [(True, False), (True, False)]
 
-            # pais 008: missing under both (spurious, intentionally unresolved)
             cur.execute(
                 "SELECT pais_lookup_missing, pais_enriched_lookup_missing "
                 "FROM data_quality_flags WHERE cnpj_basico = '99000003'"
