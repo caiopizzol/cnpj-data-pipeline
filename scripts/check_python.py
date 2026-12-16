@@ -103,6 +103,32 @@ def copied_output(scope: ast.AST, body: list[ast.stmt], inherited: dict[str, ast
             yield from copied_output(child, block, inherited if method else values)
 
 
+def unchecked_calls(tree: ast.Module) -> Iterator[tuple[int, str]]:
+    modules: set[str] = set()
+    functions = {"getattr", "eval"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(alias.asname or alias.name for alias in node.names if alias.name == "json")
+        elif isinstance(node, ast.ImportFrom) and node.module == "json":
+            functions.update(alias.asname or alias.name for alias in node.names if alias.name in {"load", "loads"})
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call):
+            continue
+        target = call.func
+        while isinstance(target, ast.Subscript):
+            target = target.value
+        if not isinstance(target, ast.Call):
+            continue
+        match target.func:
+            case ast.Name(id=name) if name in functions:
+                pass
+            case ast.Attribute(value=ast.Name(id=module), attr="load" | "loads") if module in modules:
+                pass
+            case _:
+                continue
+        yield call.lineno, "Validate the dynamic value before calling it."
+
+
 def violations(source: str) -> Iterator[tuple[int, str]]:
     for token in tokenize.generate_tokens(StringIO(source).readline):
         if token.type != tokenize.COMMENT:
@@ -112,6 +138,7 @@ def violations(source: str) -> Iterator[tuple[int, str]]:
         yield token.start[0], "Remove this comment or suppression."
 
     tree = ast.parse(source)
+    yield from unchecked_calls(tree)
     yield from copied_output(tree, tree.body, {})
 
 

@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from scripts.check_python import violations
+
 
 @pytest.mark.parametrize("module", ["typing", "typing_extensions"])
 def test_ruff_rejects_qualified_any_and_cast(module: str) -> None:
@@ -18,3 +20,22 @@ def test_ruff_rejects_qualified_any_and_cast(module: str) -> None:
     assert result.returncode == 1, result.stderr
     assert f"TID251 `{module}.Any`" in result.stdout
     assert f"TID251 `{module}.cast`" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import json\njson.loads(data)()",
+        'import json as j\nj.load(file)["callback"]()',
+        "from json import loads as decode\ndecode(data)()",
+        "getattr(handler, name)()",
+        "eval(expression)()",
+    ],
+)
+def test_rejects_calls_on_unchecked_dynamic_results(source: str) -> None:
+    assert list(violations(source))
+
+
+def test_allows_typed_factories_and_checked_members() -> None:
+    assert not list(violations("factory()()"))
+    assert not list(violations("member = getattr(handler, name, None)\nif callable(member): member()"))
