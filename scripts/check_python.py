@@ -32,20 +32,42 @@ def written_text(node: ast.expr, values: dict[str, str]) -> str:
             return ""
 
 
-def comparisons(node: ast.AST) -> Iterator[ast.expr]:
+def expressions(node: ast.AST, values: dict[str, str]) -> Iterator[tuple[ast.expr, dict[str, str]]]:
+    if isinstance(node, (ast.GeneratorExp, ast.ListComp, ast.SetComp, ast.DictComp)):
+        local = values.copy()
+        for generator in node.generators:
+            yield from expressions(generator.iter, local)
+            for name in shadowed_names(generator.target):
+                local.pop(name, None)
+            for condition in generator.ifs:
+                yield from expressions(condition, local)
+        parts = (node.key, node.value) if isinstance(node, ast.DictComp) else (node.elt,)
+        for part in parts:
+            yield from expressions(part, local)
+        return
+    if isinstance(node, ast.expr):
+        yield node, values
+    for child in ast.iter_child_nodes(node):
+        if not isinstance(child, ast.stmt):
+            yield from expressions(child, values)
+
+
+def comparisons(node: ast.AST, values: dict[str, str]) -> Iterator[tuple[ast.expr, dict[str, str]]]:
     if isinstance(node, ast.Assert):
-        for test in ast.walk(node.test):
+        for test, local in expressions(node.test, values):
             if isinstance(test, ast.Compare) and any(
                 isinstance(op, (ast.Eq, ast.NotEq, ast.In, ast.NotIn)) for op in test.ops
             ):
-                yield test.left
-                yield from test.comparators
+                yield test.left, local
+                for operand in test.comparators:
+                    yield operand, local
     if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute):
         if node.value.func.attr in {"assertEqual", "assertNotEqual", "assertIn", "assertNotIn", "assertMultiLineEqual"}:
-            yield from node.value.args[:2]
+            for operand in node.value.args[:2]:
+                yield operand, values
             for keyword in node.value.keywords:
                 if keyword.arg in {"first", "second", "member", "container"}:
-                    yield keyword.value
+                    yield keyword.value, values
 
 
 def shadowed_names(node: ast.AST) -> Iterator[str]:
@@ -96,8 +118,8 @@ def copied_output(scope: ast.AST, body: list[ast.stmt], inherited: dict[str, str
                     values[target.id] = text
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
             values[node.target.id] = written_text(node.value, values)
-        for operand in comparisons(node):
-            if sum(bool(line.strip()) for line in written_text(operand, values).splitlines()) >= 4:
+        for operand, local in comparisons(node, values):
+            if sum(bool(line.strip()) for line in written_text(operand, local).splitlines()) >= 4:
                 yield operand.lineno, "Record expected output to a file instead of writing four or more lines by hand."
         for child, block in blocks(node):
             method = isinstance(scope, ast.ClassDef) and isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))

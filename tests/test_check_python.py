@@ -162,6 +162,18 @@ assert result == expected
     assert not list(violations(source))
 
 
+def test_comprehension_targets_only_shadow_names_after_the_iterable() -> None:
+    source = r"""expected = "a\nb\nc\nd"
+assert all(output == expected for expected in ["ok"])
+assert [output for expected in ["ok"] if output == expected]
+assert {expected: output == expected for expected in ["ok"]}
+assert {output == expected for expected in [output == expected]}
+assert all(output == expected for item in items)
+assert output == expected
+"""
+    assert [line for line, _ in violations(source)] == [5, 6, 7]
+
+
 def test_reports_only_the_assertion_using_copied_output() -> None:
     source = r"""expected = "a\nb\nc\nd"
 match response:
