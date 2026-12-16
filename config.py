@@ -2,11 +2,63 @@
 
 import os
 from dataclasses import dataclass
+from typing import Literal
 
 from dotenv import load_dotenv
 
+LoadingStrategy = Literal["upsert", "replace"]
+OutputFormat = Literal["postgres", "parquet"]
 
-@dataclass
+
+def output_format(value: str) -> OutputFormat:
+    if value == "postgres" or value == "parquet":
+        return value
+    raise ValueError("OUTPUT_FORMAT must be postgres or parquet")
+
+
+def loading_strategy(value: str) -> LoadingStrategy:
+    if value == "upsert" or value == "replace":
+        return value
+    raise ValueError("LOADING_STRATEGY must be upsert or replace")
+
+
+@dataclass(frozen=True)
+class RunSettings:
+    batch_size: int
+    process_workers: int
+    keep_files: bool
+
+    def __post_init__(self) -> None:
+        if self.batch_size < 1 or self.process_workers < 1:
+            raise ValueError("Invalid batch size or worker count")
+
+
+@dataclass(frozen=True)
+class PostgresOutput(RunSettings):
+    database_url: str
+    loading_strategy: LoadingStrategy
+    retry_attempts: int
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not self.database_url.strip():
+            raise ValueError("DATABASE_URL not set (required for postgres output)")
+        loading_strategy(self.loading_strategy)
+
+
+@dataclass(frozen=True)
+class ParquetOutput(RunSettings):
+    parquet_output_dir: str
+    parquet_typed_output: bool
+    post_file_command: str
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if not self.parquet_output_dir.strip():
+            raise ValueError("PARQUET_OUTPUT_DIR must not be empty")
+
+
+@dataclass(frozen=True)
 class Config:
     """Pipeline configuration with sensible defaults."""
 
@@ -23,8 +75,8 @@ class Config:
     stall_degrade_threshold: int = 3
     progress_log_interval: int = 30
     keep_files: bool = False
-    loading_strategy: str = "upsert"
-    output_format: str = "postgres"
+    loading_strategy: LoadingStrategy = "upsert"
+    output_format: OutputFormat = "postgres"
     parquet_output_dir: str = "./parquet"
     parquet_typed_output: bool = False
     post_file_command: str = ""
@@ -33,10 +85,8 @@ class Config:
     ecf_share_token: str = "MPPfFit7g7zdA8C"
 
     def __post_init__(self) -> None:
-        if self.output_format not in ("postgres", "parquet"):
-            raise ValueError("OUTPUT_FORMAT must be postgres or parquet")
-        if self.loading_strategy not in ("upsert", "replace"):
-            raise ValueError("LOADING_STRATEGY must be upsert or replace")
+        output_format(self.output_format)
+        loading_strategy(self.loading_strategy)
         for name, value in {
             "BATCH_SIZE": self.batch_size,
             "DOWNLOAD_WORKERS": self.download_workers,
@@ -44,6 +94,25 @@ class Config:
         }.items():
             if value < 1:
                 raise ValueError(f"{name} must be positive")
+
+    def destination(self) -> PostgresOutput | ParquetOutput:
+        if self.output_format == "parquet":
+            return ParquetOutput(
+                self.batch_size,
+                self.process_workers,
+                self.keep_files,
+                self.parquet_output_dir,
+                self.parquet_typed_output,
+                self.post_file_command,
+            )
+        return PostgresOutput(
+            self.batch_size,
+            self.process_workers,
+            self.keep_files,
+            self.database_url,
+            self.loading_strategy,
+            self.retry_attempts,
+        )
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -63,8 +132,8 @@ class Config:
             stall_degrade_threshold=int(os.getenv("STALL_DEGRADE_THRESHOLD", "3")),
             progress_log_interval=int(os.getenv("PROGRESS_LOG_INTERVAL", "30")),
             keep_files=os.getenv("KEEP_DOWNLOADED_FILES", "false").lower() == "true",
-            loading_strategy=os.getenv("LOADING_STRATEGY", "upsert").lower(),
-            output_format=os.getenv("OUTPUT_FORMAT", "postgres").lower(),
+            loading_strategy=loading_strategy(os.getenv("LOADING_STRATEGY", "upsert").lower()),
+            output_format=output_format(os.getenv("OUTPUT_FORMAT", "postgres").lower()),
             parquet_output_dir=os.getenv("PARQUET_OUTPUT_DIR", "./parquet"),
             parquet_typed_output=os.getenv("PARQUET_TYPED_OUTPUT", "false").lower() == "true",
             post_file_command=os.getenv("POST_FILE_COMMAND", ""),

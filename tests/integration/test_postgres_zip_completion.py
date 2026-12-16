@@ -6,7 +6,7 @@ from threading import Event
 import polars as pl
 import pytest
 
-from config import Config
+from config import Config, LoadingStrategy
 from database import Database
 from main import main
 
@@ -27,7 +27,7 @@ def source_files() -> dict[str, dict[str, str]]:
 def test_retry_replays_zip_after_second_member_fails(
     workers: int,
     keep_files: bool,
-    strategy: str,
+    strategy: LoadingStrategy,
     source_server: tuple[str, Event, list[str]],
     empty_db: Database,
     tmp_path: Path,

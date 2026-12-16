@@ -5,7 +5,7 @@ from threading import Event
 
 import pytest
 
-from config import Config
+from config import Config, LoadingStrategy
 from database import Database
 from main import main
 
@@ -13,7 +13,7 @@ from main import main
 @pytest.mark.parametrize("strategy", ["upsert", "replace"])
 @pytest.mark.parametrize("workers", [1, 2])
 def test_postgres_retry_loads_only_pending_files(
-    strategy: str,
+    strategy: LoadingStrategy,
     workers: int,
     source_server: tuple[str, Event, list[str]],
     empty_db: Database,
