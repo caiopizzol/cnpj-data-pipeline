@@ -53,6 +53,7 @@ check-fast: lint typecheck
     sh scripts/test-fast.sh
 
 verify:
+    sh scripts/check-mutations.sh
     sh scripts/with-postgres.sh "{{just_executable()}}" check
 
 # Data quality report. Only check digits are sampled; --full scans those too.
@@ -69,3 +70,9 @@ verify-recovery:
 
 verify-parity:
     sh scripts/with-postgres.sh uv run --frozen pytest tests/integration/test_output_parity.py --junitxml=.verification/parity.xml
+
+verify-mutations:
+    sh scripts/check-mutations.sh
+
+verify-properties:
+    sh scripts/with-postgres.sh uv run --frozen pytest tests/test_properties.py tests/test_architecture.py tests/integration/test_stateful_recovery.py --junitxml=.verification/properties.xml

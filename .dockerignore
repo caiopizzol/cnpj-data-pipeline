@@ -16,3 +16,6 @@ parquet
 .env.*
 CHANGELOG.md
 .prqrc.json
+
+.hypothesis
+.verification

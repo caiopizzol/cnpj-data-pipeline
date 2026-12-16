@@ -77,10 +77,15 @@ jobs:
           use_oidc: true
           fail_ci_if_error: true
 
+      - name: Check CNPJ mutations
+        run: sh scripts/check-mutations.sh
+
       - name: Save verification results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: verification
-          path: .verification/*.xml
+          path: |
+            .verification/*.xml
+            .verification/mutations.tsv
           include-hidden-files: true
