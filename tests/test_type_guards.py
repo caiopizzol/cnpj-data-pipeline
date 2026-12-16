@@ -126,3 +126,53 @@ import other.json as json
 json.loads(data)()
 """
     assert [line for line, _ in violations(source)] == [5]
+
+
+@pytest.mark.parametrize("exit_stmt", ["return", "raise RuntimeError"])
+def test_finally_checks_exiting_bindings_without_leaking_them(exit_stmt: str) -> None:
+    source = f"""def parse():
+    try:
+        from json import loads as decode
+        {exit_stmt}
+    except ImportError:
+        decode = typed_factory
+    finally:
+        decode(data)()
+    decode(data)()
+"""
+    assert [line for line, _ in violations(source)] == [8]
+
+
+def test_finally_reports_shared_calls_once_and_propagates_rebindings() -> None:
+    source = """try:
+    import json
+except ImportError:
+    import json
+finally:
+    json.loads(data)()
+    json = typed_factory
+json.loads(data)()
+"""
+    assert [line for line, _ in violations(source)] == [6]
+
+
+def test_finally_runs_when_the_only_path_returns() -> None:
+    source = """def parse():
+    try:
+        from json import loads as decode
+        return
+    finally:
+        decode(data)()
+"""
+    assert [line for line, _ in violations(source)] == [6]
+
+
+def test_finally_reports_one_call_for_multiple_alias_paths() -> None:
+    source = """try:
+    from json import load as decode
+except ImportError:
+    from json import loads as decode
+finally:
+    decode(data)()
+"""
+    assert [line for line, _ in violations(source)] == [6]

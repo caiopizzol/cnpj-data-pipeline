@@ -108,6 +108,7 @@ def test_reports_invalid_source_and_continues(repository: None, capsys: pytest.C
         'expected = "a\\nb\\nc\\nd"\nwith context:\n    assert result == expected',
         'expected = "a\\nb\\nc\\nd"\nassert result == expected.strip()',
         'text = "a\\nb\\nc\\nd"\nexpected = text\ntext = "ok"\nassert result == expected',
+        'text = "a\\nb\\nc\\nd"\ncopy = text\nexpected = copy\ntext = copy = "ok"\nassert result == expected',
         'header = "a\\nb\\n"\nexpected: str = header + "c\\nd"\nheader = ""\nassert result == expected',
     ],
 )
@@ -236,3 +237,18 @@ except ValueError:
     pass
 """
     assert not list(violations(source))
+
+
+@pytest.mark.parametrize("statement", ["with", "async with"])
+def test_context_assignment_expressions_update_enclosing_names(statement: str) -> None:
+    source = rf"""async def test_result():
+    expected = "a\nb\nc\nd"
+    {statement} context(expected := path.read_text()): pass
+    assert output == expected
+    {statement} context(expected := "a\nb\nc\nd"): pass
+    {statement} context(lambda: (expected := path.read_text())): pass
+    assert output == expected
+    {statement} context(expected := "a\nb\nc\nd") as expected: pass
+    assert output == expected
+"""
+    assert [line for line, _ in violations(source)] == [7]

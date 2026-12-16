@@ -92,12 +92,18 @@ def comparisons(node: ast.AST, values: dict[str, str]) -> Iterator[tuple[ast.exp
                     yield keyword.value, values
 
 
+def context_assignments(node: ast.AST) -> Iterator[ast.NamedExpr]:
+    if isinstance(node, ast.Lambda):
+        yield from context_assignments(node.args)
+        return
+    for child in ast.iter_child_nodes(node):
+        yield from context_assignments(child)
+    if isinstance(node, ast.NamedExpr):
+        yield node
+
+
 def shadowed_names(node: ast.AST) -> Iterator[str]:
     match node:
-        case ast.withitem(optional_vars=target):
-            if target is not None:
-                yield from shadowed_names(target)
-            return
         case ast.arg(arg=name) | ast.Name(id=name, ctx=ast.Store()):
             yield name
         case ast.ExceptHandler() | ast.MatchAs() | ast.MatchStar():
@@ -132,25 +138,41 @@ def check_try(
     paths: list[tuple[ast.AST, list[ast.stmt]]] = [(node, node.body + node.orelse)]
     paths.extend((handler, handler.body) for handler in node.handlers)
     common: dict[str, str] | None = None
+    cleanup: dict[frozenset[tuple[str, str]], dict[str, str]] = {}
     for scope, body in paths:
         bindings = yield from check_block(scope, body, values, aliases)
+        if node.finalbody:
+            key = frozenset(bindings.items())
+            if key not in cleanup:
+                cleanup[key] = yield from check_block(node, node.finalbody, values, bindings)
+            bindings = cleanup[key]
         if any(isinstance(stmt, (ast.Raise, ast.Return, ast.Break, ast.Continue)) for stmt in body):
             continue
         common = bindings if common is None else dict(common.items() & bindings.items())
-    final = yield from check_block(node, node.finalbody, values, aliases if common is None else common)
-    aliases.clear()
-    aliases.update(final)
+    if common is not None:
+        aliases.clear()
+        aliases.update(common)
 
 
 def check_block(
     scope: ast.AST, body: list[ast.stmt], inherited: dict[str, str], inherited_aliases: dict[str, str]
 ) -> Generator[tuple[int, str], None, dict[str, str]]:
-    shared = isinstance(scope, (ast.With, ast.AsyncWith))
-    values = inherited if shared else inherited.copy()
-    aliases = inherited_aliases if shared else inherited_aliases.copy()
-    for name in shadowed_names(scope):
-        values.pop(name, None)
-        aliases.pop(name, None)
+    if isinstance(scope, (ast.With, ast.AsyncWith)):
+        values, aliases = inherited, inherited_aliases
+        for item in scope.items:
+            for assignment in context_assignments(item.context_expr):
+                for name, text in assigned_text(assignment.target, assignment.value, values):
+                    values[name] = text
+                    aliases.pop(name, None)
+            if item.optional_vars is not None:
+                for name in shadowed_names(item.optional_vars):
+                    values.pop(name, None)
+                    aliases.pop(name, None)
+    else:
+        values, aliases = inherited.copy(), inherited_aliases.copy()
+        for name in shadowed_names(scope):
+            values.pop(name, None)
+            aliases.pop(name, None)
     for node in body:
         yield from unchecked_calls(node, aliases)
         if isinstance(node, ast.Assign):
@@ -213,7 +235,7 @@ def violations(source: str) -> Iterator[tuple[int, str]]:
         yield token.start[0], "Remove this comment or suppression."
 
     tree = ast.parse(source)
-    yield from check_block(tree, tree.body, {}, {"getattr": "getattr", "eval": "eval"})
+    yield from dict.fromkeys(check_block(tree, tree.body, {}, {"getattr": "getattr", "eval": "eval"}))
 
 
 def main(*, staged: bool = False) -> int:
