@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { isReleasePR, releaseDiff } from './release.mjs';
+import { isReleasePR, releaseDiff, signedReleaseCommit } from './release.mjs';
 
 const repo = 'owner/repo';
 const head = { repo: { full_name: repo }, ref: 'release-please--branches--main' };
@@ -16,6 +16,16 @@ test('a release must come from the bot and the same repository', () => {
     { user: { login: 'someone' } }, { base: { ref: 'other' } },
     { head: { ...head, ref: 'other' } }, { head: { ...head, repo: { full_name: 'fork/repo' } } },
   ]) assert.ok(!isReleasePR({ ...release, ...change }, repo));
+});
+
+test('GitHub must sign the commit attributed to the bot', () => {
+  const author = { user: release.user };
+  const signature = { isValid: true, wasSignedByGitHub: true };
+  assert.ok(signedReleaseCommit({ author, signature }));
+  assert.ok(!signedReleaseCommit({ author, signature: null }));
+  assert.ok(!signedReleaseCommit({ author, signature: { ...signature, wasSignedByGitHub: false } }));
+  assert.ok(!signedReleaseCommit({ author, signature: { ...signature, isValid: false } }));
+  assert.ok(!signedReleaseCommit({ author: { user: { login: 'someone' } }, signature }));
 });
 
 function files(version) {

@@ -9,6 +9,11 @@ export function isReleasePR(pr, repo) {
     pr.head.repo?.full_name === repo && pr.head.ref === 'release-please--branches--main';
 }
 
+export function signedReleaseCommit(head) {
+  return head?.author?.user?.login === bot &&
+    head.signature?.isValid === true && head.signature.wasSignedByGitHub === true;
+}
+
 function version(contents) {
   return /^\{\n  "\.": "((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))"\n\}\n$/.exec(contents)?.[1];
 }
