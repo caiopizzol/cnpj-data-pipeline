@@ -23,11 +23,16 @@ def main() -> int:
     failed = False
     for name in os.fsdecode(files).split("\0"):
         path = Path(name)
-        if path.is_file():
+        if not path.is_file():
+            continue
+        try:
             with tokenize.open(path) as file:
                 for line, message in violations(file.read()):
                     sys.stderr.write(f"{path}:{line}: {message}\n")
                     failed = True
+        except (SyntaxError, UnicodeError, tokenize.TokenError) as error:
+            sys.stderr.write(f"{path}: {error}\n")
+            failed = True
     return int(failed)
 
 

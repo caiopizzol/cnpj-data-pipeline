@@ -38,3 +38,12 @@ def test_scans_tracked_and_new_python_files(repository: None, capsys: pytest.Cap
     Path("tracked.py").unlink()
     Path("new file.pyi").unlink()
     assert main() == 0
+
+
+def test_reports_invalid_source_and_continues(repository: None, capsys: pytest.CaptureFixture[str]) -> None:
+    Path("broken.py").write_text("values = (\n")
+    Path("other.py").write_text("# note")
+    assert main() == 1
+    errors = capsys.readouterr().err
+    assert "broken.py:" in errors
+    assert "other.py:1:" in errors
