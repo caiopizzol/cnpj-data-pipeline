@@ -417,3 +417,41 @@ def test_exit_from_finally_propagates_through_context_manager() -> None:
     assert output == "a\nb\nc\nd"
 """
     assert not list(violations(source))
+
+
+@pytest.mark.parametrize("exit_stmt", ["return", "raise LookupError"])
+def test_nested_exits_leave_one_continuing_expectation(exit_stmt: str) -> None:
+    source = rf"""def test_result():
+    if valid:
+        expected = "a\nb\nc\nd"
+    elif missing:
+        {exit_stmt}
+    else:
+        raise ValueError
+    assert output == expected
+"""
+    assert [line for line, _ in violations(source)] == [8]
+
+
+@pytest.mark.parametrize(
+    "left, right, prefix, suffix, flagged",
+    [
+        ("a\nb\nc", "1\n2\n3", "", "\nd", True),
+        ("a\n\nb\nc", "1\n2\n3", "start\n", "", True),
+        ("a\nb\nc\n", "1\n2\n3\n", "", "end", True),
+        ("\na\nb\nc", "\n1\n2\n3", "start", "", True),
+        ("a\nb\nc\n", "1\n2\n3", "", "end", False),
+        ("\na\nb\nc", "1\n2\n3", "start", "", False),
+        ("a\nb\nc", "1\n2\n3", "", "end", False),
+    ],
+)
+def test_branch_fragments_preserve_line_boundaries(
+    left: str, right: str, prefix: str, suffix: str, flagged: bool
+) -> None:
+    source = f"""if first:
+    expected = {left!r}
+else:
+    expected = {right!r}
+assert output == {prefix!r} + expected + {suffix!r}
+"""
+    assert bool(list(violations(source))) is flagged

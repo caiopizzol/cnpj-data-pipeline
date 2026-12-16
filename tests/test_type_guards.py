@@ -226,3 +226,14 @@ else:
     from json import loads
 """
     assert not list(violations(source))
+
+
+def test_conditional_rebinding_does_not_treat_a_typed_factory_as_a_decoder() -> None:
+    source = """from json import loads as factory
+if custom:
+    factory = typed_factory
+else:
+    factory(data)()
+factory(data)()
+"""
+    assert [line for line, _ in violations(source)] == [5]

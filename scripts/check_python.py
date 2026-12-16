@@ -9,6 +9,8 @@ from io import BytesIO, StringIO
 from pathlib import Path
 from typing import NamedTuple
 
+OUTPUT_LINE_LIMIT = 4
+
 
 class Dynamic(Enum):
     JSON_MODULE = auto()
@@ -163,16 +165,28 @@ def blocks(tree: ast.stmt) -> Iterator[tuple[ast.AST, list[ast.stmt]]]:
             return
 
 
-def is_long_output(value: str | Dynamic) -> bool:
-    return isinstance(value, str) and sum(bool(line.strip()) for line in value.splitlines()) >= 4
+def nonblank_lines(text: str) -> int:
+    return sum(bool(line.strip()) for line in text.splitlines())
+
+
+def equivalent_bindings(left: str | Dynamic, right: str | Dynamic) -> bool:
+    if left == right:
+        return True
+    if not isinstance(left, str) or not isinstance(right, str):
+        return False
+    left_count, right_count = nonblank_lines(left), nonblank_lines(right)
+    if min(left_count, right_count) >= OUTPUT_LINE_LIMIT:
+        return True
+    return left_count == right_count and line_boundaries(left) == line_boundaries(right)
+
+
+def line_boundaries(text: str) -> tuple[bool, bool, bool]:
+    lines = f" {text} ".splitlines()
+    return len(lines) > 1, bool(lines[0].strip()), bool(lines[-1].strip())
 
 
 def shared_bindings(left: Bindings, right: Bindings) -> Bindings:
-    return {
-        name: left[name]
-        for name in left.keys() & right.keys()
-        if left[name] == right[name] or (is_long_output(left[name]) and is_long_output(right[name]))
-    }
+    return {name: left[name] for name in left.keys() & right.keys() if equivalent_bindings(left[name], right[name])}
 
 
 def check_branches(
@@ -261,7 +275,7 @@ def check_block(
             values.clear()
             values.update(outcome.bindings)
         for operand, local in comparisons(node, values):
-            if is_long_output(written_text(operand, local)):
+            if nonblank_lines(written_text(operand, local)) >= OUTPUT_LINE_LIMIT:
                 yield operand.lineno, "Record expected output to a file instead of writing four or more lines by hand."
         for child, block in blocks(node):
             method = isinstance(scope, ast.ClassDef) and isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
