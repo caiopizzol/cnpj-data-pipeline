@@ -107,6 +107,8 @@ def test_reports_invalid_source_and_continues(repository: None, capsys: pytest.C
         'EXPECTED = "a\\nb\\nc\\nd"\nclass Test:\n    EXPECTED = "ok"\n    def test(self): assert result == EXPECTED',
         'expected = "a\\nb\\nc\\nd"\nwith context:\n    assert result == expected',
         'expected = "a\\nb\\nc\\nd"\nassert result == expected.strip()',
+        'text = "a\\nb\\nc\\nd"\nexpected = text\ntext = "ok"\nassert result == expected',
+        'header = "a\\nb\\n"\nexpected: str = header + "c\\nd"\nheader = ""\nassert result == expected',
     ],
 )
 def test_rejects_handwritten_output(source: str) -> None:
@@ -129,6 +131,7 @@ def test_rejects_handwritten_output(source: str) -> None:
         'expected = "a\\nb\\nc\\nd"\nfor expected in ["ok"]:\n    assert result == expected',
         'expected = "a\\nb\\nc\\nd"\nwith ctx as expected:\n    assert result == expected',
         'expected = "a\\nb\\nc\\nd"\ntry: run()\nexcept Error as expected:\n    assert result == expected',
+        'text = "ok"\nexpected = text\ntext = "a\\nb\\nc\\nd"\nassert result == expected',
     ],
 )
 def test_allows_short_output_inputs_and_messages(source: str) -> None:

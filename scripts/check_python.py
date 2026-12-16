@@ -8,10 +8,10 @@ from io import BytesIO, StringIO
 from pathlib import Path
 
 
-def written_text(node: ast.expr, values: dict[str, ast.expr]) -> str:
+def written_text(node: ast.expr, values: dict[str, str]) -> str:
     match node:
-        case ast.Name(id=name) if name in values:
-            return written_text(values[name], {})
+        case ast.Name(id=name):
+            return values.get(name, "")
         case ast.Constant(value=str() as text):
             return text
         case ast.Constant(value=bytes() as data):
@@ -84,17 +84,18 @@ def blocks(tree: ast.stmt) -> Iterator[tuple[ast.AST, list[ast.stmt]]]:
             return
 
 
-def copied_output(scope: ast.AST, body: list[ast.stmt], inherited: dict[str, ast.expr]) -> Iterator[tuple[int, str]]:
+def copied_output(scope: ast.AST, body: list[ast.stmt], inherited: dict[str, str]) -> Iterator[tuple[int, str]]:
     values = inherited if isinstance(scope, (ast.With, ast.AsyncWith)) else inherited.copy()
     for name in shadowed_names(scope):
         values.pop(name, None)
     for node in body:
         if isinstance(node, ast.Assign):
+            text = written_text(node.value, values)
             for target in node.targets:
                 if isinstance(target, ast.Name):
-                    values[target.id] = node.value
+                    values[target.id] = text
         elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
-            values[node.target.id] = node.value
+            values[node.target.id] = written_text(node.value, values)
         for operand in comparisons(node):
             if sum(bool(line.strip()) for line in written_text(operand, values).splitlines()) >= 4:
                 yield operand.lineno, "Record expected output to a file instead of writing four or more lines by hand."
