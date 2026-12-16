@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from threading import Event
+from unittest.mock import patch
 
 import pytest
 
@@ -75,3 +76,68 @@ def test_replace_waits_for_a_valid_batch(
         cur.execute("SELECT cnpj_basico FROM empresas")
         assert cur.fetchall() == [("00000002",)]
     assert empty_db.get_processed_files("2024-01") == {"Empresas1.zip"}
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_return_to_previous_month_replays_replaced_shards(
+    workers: int, empty_db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = Config(
+        database_url=empty_db.database_url,
+        temp_dir=str(tmp_path),
+        loading_strategy="replace",
+        process_workers=workers,
+    )
+    downloads: list[str] = []
+
+    def download(directory: str, name: str) -> list[Path]:
+        downloads.append(name)
+        path = tmp_path / f"{name}.EMPRECSV.csv"
+        company = "3" if directory == "2024-02" else name[-5]
+        path.write_text(f'"0000000{company}";"Company";"2062";"49";"50,00";"03";""\n')
+        return [path]
+
+    def load(month: str, expected: list[str]) -> None:
+        files = ["Empresas0.zip"] if month == "2024-02" else ["Empresas0.zip", "Empresas1.zip"]
+        downloads.clear()
+        monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--month", month])
+        with (
+            patch("main.Downloader.get_available_directories", return_value=["2024-01", "2024-02"]),
+            patch("main.Downloader.get_directory_files", return_value=files),
+            patch("main.Downloader._download_and_extract", side_effect=download),
+        ):
+            main(cfg)
+        assert sorted(downloads) == expected
+        with empty_db.connect().cursor() as cur:
+            cur.execute("SELECT cnpj_basico FROM empresas ORDER BY cnpj_basico")
+            assert cur.fetchall() == ([("00000003",)] if month == "2024-02" else [("00000000",), ("00000001",)])
+        empty_db.connect().commit()
+
+    empty_db.mark_processed("2024-01", "Cnaes.zip")
+    empty_db.mark_processed("regimes-tributarios@v1", "entidades-lucro-real.zip")
+    load("2024-01", ["Empresas0.zip", "Empresas1.zip"])
+    load("2024-02", ["Empresas0.zip"])
+    load("2024-01", ["Empresas0.zip", "Empresas1.zip"])
+    load("2024-01", [])
+    empty_db.mark_processed("2023-12", "Empresas9.zip")
+    empty_db.mark_processed("2023-12", "Unknown.zip")
+    empty_db.mark_processed("2024-01", "Unknown.zip")
+    load("2024-01", ["Empresas0.zip", "Empresas1.zip"])
+    assert empty_db.get_processed_files("2023-12") == {"Unknown.zip"}
+    assert empty_db.get_processed_files("2024-01") == {"Cnaes.zip", "Empresas0.zip", "Empresas1.zip", "Unknown.zip"}
+    assert empty_db.get_processed_files("2024-02") == set()
+    assert empty_db.get_processed_files("regimes-tributarios@v1") == {"entidades-lucro-real.zip"}
+
+    empty_db.mark_processed("2024-02", "Empresas0.zip")
+    monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--month", "2024-01", "--force"])
+    with (
+        patch("main.Downloader.get_available_directories", return_value=["2024-01", "2024-02"]),
+        patch("main.Downloader.get_directory_files", return_value=["Empresas0.zip"]),
+        patch("main.Downloader._download_and_extract", side_effect=OSError("offline")),
+        pytest.raises(SystemExit) as error,
+    ):
+        main(cfg)
+    assert error.value.code == 1
+    assert empty_db.get_processed_files("2024-01") == {"Empresas0.zip", "Empresas1.zip"}
+    assert empty_db.get_processed_files("2024-02") == {"Empresas0.zip"}
+    load("2024-02", ["Empresas0.zip"])

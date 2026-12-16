@@ -27,16 +27,20 @@ def test_failed_first_batch_keeps_old_rows_and_retry_replaces(empty_db: Database
     columns = ["codigo", "descricao"]
     empty_db.bulk_upsert(pl.DataFrame({"codigo": ["old"], "descricao": ["Old"]}), "cnaes", columns)
 
+    empty_db.mark_processed("2023-12", "Cnaes.zip")
+    empty_db.prepare_replacement(set(), {"cnaes": ["Cnaes.zip"]})
     with pytest.raises(psycopg2.errors.NotNullViolation):
         empty_db.bulk_insert(pl.DataFrame({"codigo": [None], "descricao": ["Invalid"]}), "cnaes", columns)
     with empty_db.connect().cursor() as cur:
         cur.execute("SELECT codigo FROM cnaes")
         assert cur.fetchall() == [("old",)]
+    assert empty_db.get_processed_files("2023-12") == {"Cnaes.zip"}
 
     empty_db.bulk_insert(pl.DataFrame({"codigo": ["001"], "descricao": ["New"]}), "cnaes", columns)
     with empty_db.connect().cursor() as cur:
         cur.execute("SELECT codigo FROM cnaes")
         assert cur.fetchall() == [("001",)]
+    assert empty_db.get_processed_files("2023-12") == set()
 
 
 @pytest.mark.parametrize("first_load", ["truncate_tables", "bulk_insert"])

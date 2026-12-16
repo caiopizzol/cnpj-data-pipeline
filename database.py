@@ -49,6 +49,7 @@ class Database:
         self.retry_attempts = retry_attempts
         self._pk_cache: dict[str, list[str]] = {}
         self._replace_locks: dict[str, LockType] = {}
+        self._obsolete_files: dict[str, list[str]] = {}
         self._truncated_tables: set[str] = set(pre_truncated) if pre_truncated else set()
         self.conn: connection | None = None
 
@@ -181,13 +182,13 @@ class Database:
             )
             conn.commit()
 
-    def clear_processed_files(self, directory: str):
-        """Clear all processed file records for a directory (for force re-processing)."""
+    def clear_processed_files(self, directory: str, *, keep: list[str] | None = None):
+        """Reset a forced run, keeping ambiguous history until its table is replaced."""
         conn = self.connect()
         with conn.cursor() as cur:
             cur.execute(
-                "DELETE FROM processed_files WHERE directory = %s",
-                (directory,),
+                "DELETE FROM processed_files WHERE directory = %s AND filename <> ALL(%s)",
+                (directory, keep or []),
             )
             conn.commit()
 
@@ -201,13 +202,24 @@ class Database:
             conn.commit()
         self._truncated_tables.update(table_names)
 
-    def preserve_tables(self, tables: set[str]) -> None:
-        """Keep completed shards when resuming a replace load."""
-        self._truncated_tables.update(tables)
+    def other_month_files(self, directory: str) -> set[str]:
+        with self.connect().cursor() as cur:
+            cur.execute(
+                "SELECT DISTINCT filename FROM processed_files WHERE directory ~ '^[0-9]{4}-[0-9]{2}$' "
+                "AND directory <> %s",
+                (directory,),
+            )
+            return {_text_column(row) for row in cur.fetchall()}
+
+    def prepare_replacement(self, resumed: set[str], obsolete: dict[str, list[str]]) -> None:
+        """Retire old completion records only when the corresponding table is replaced."""
+        self._truncated_tables.update(resumed)
+        self._obsolete_files = obsolete
 
     def share_replacements(self, parent: "Database") -> None:
         """Coordinate the first committed batch across independent worker connections."""
         self._replace_locks = parent._replace_locks
+        self._obsolete_files = parent._obsolete_files
         self._truncated_tables = parent._truncated_tables
 
     def bulk_upsert(self, df: pl.DataFrame, table_name: str, columns: list[str]):
@@ -248,6 +260,12 @@ class Database:
                 try:
                     with conn.cursor() as cur:
                         cur.execute(f"TRUNCATE TABLE {table_name}")
+                        if obsolete := self._obsolete_files.get(table_name):
+                            cur.execute(
+                                "DELETE FROM processed_files WHERE directory ~ '^[0-9]{4}-[0-9]{2}$' "
+                                "AND filename = ANY(%s)",
+                                (obsolete,),
+                            )
                     self.bulk_upsert(df, table_name, columns)
                 except Exception:
                     conn.rollback()
