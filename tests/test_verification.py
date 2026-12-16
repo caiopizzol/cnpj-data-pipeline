@@ -55,3 +55,43 @@ def test_missing_postgres_fails_instead_of_skipping_ingestion(tmp_path: Path) ->
     errors = ElementTree.parse(report).findall(".//testcase/error")
     assert len(errors) == 1
     assert "PostgreSQL required" in errors[0].get("message", "")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="Requires a POSIX shell")
+def test_disposable_postgres_ignores_inherited_connection_and_session_settings(tmp_path: Path) -> None:
+    docker = tmp_path / "docker"
+    docker.write_text(
+        """#!/bin/sh
+case "$1" in
+    run) echo test-container ;;
+    port) echo 127.0.0.1:54321 ;;
+    exec|rm) exit 0 ;;
+    *) exit 2 ;;
+esac
+"""
+    )
+    docker.chmod(0o700)
+    inherited = {
+        "PGSSLMODE": "require",
+        "PGOPTIONS": "-c search_path=pg_catalog",
+        "PGSERVICE": "other",
+        "PGHOSTADDR": "192.0.2.1",
+        "PGCLIENTENCODING": "LATIN1",
+        "PGTARGETSESSIONATTRS": "read-only",
+        "PGREQUIREAUTH": "cert",
+        "PGCONNECT_TIMEOUT": "invalid",
+    }
+    result = subprocess.run(
+        ["/bin/sh", "scripts/with-postgres.sh", "env"],
+        cwd=Path(__file__).resolve().parents[1],
+        env={**inherited, "PATH": f"{tmp_path}:{os.defpath}", "CNPJ_TEST_PG_PORT": "1", "OTHER": "kept"},
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=True,
+    )
+    child = dict(entry.split("=", 1) for entry in result.stdout.splitlines())
+    assert not inherited.keys() & child.keys()
+    assert child["CNPJ_TEST_PG_PORT"] == "54321"
+    assert child["CNPJ_TEST_PG_CONTAINER"] == "test-container"
+    assert child["OTHER"] == "kept"
