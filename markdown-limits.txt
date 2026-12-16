@@ -6,3 +6,4 @@
 63 docs/post-processing.md
 24 docs/upgrading.md
 88 recipes/README.md
+44 .agents/skills/verify-cnpj/SKILL.md

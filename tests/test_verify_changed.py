@@ -1,0 +1,77 @@
+import json
+import runpy
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from scripts.verify_changed import changed_paths, main, recipes
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "verify_changed.py"
+
+
+def commit(path: str) -> None:
+    Path(path).write_text("content")
+    subprocess.run(["git", "add", path], check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "-m", "test: add"], check=True
+    )
+
+
+def test_collects_every_change_even_when_working_tree_reverts_index(repository: Path) -> None:
+    assert changed_paths("missing") is None
+    commit("initial.sql")
+    commit("config.py")
+    Path("initial.sql").write_text("staged")
+    subprocess.run(["git", "add", "initial.sql"], check=True)
+    Path("initial.sql").write_text("content")
+    Path("config.py").rename("new\nname.py")
+    assert changed_paths("HEAD~1") == {"config.py", "initial.sql", "new\nname.py"}
+    assert changed_paths("HEAD") == {"config.py", "initial.sql", "new\nname.py"}
+
+
+@pytest.mark.parametrize(
+    "paths,expected",
+    [
+        (None, ["verify"]),
+        (set[str](), ["check-fast"]),
+        ({"README.md", "tests/test_verify_changed.py", "scripts/check_python.py"}, ["check-fast"]),
+        ({"config.py", "downloader.py"}, ["check-fast", "verify-recovery"]),
+        ({"processor.py"}, ["check-fast", "verify-recovery", "verify-parity"]),
+        ({"initial.sql", "processor.py"}, ["verify"]),
+        ({"tests/integration/test_report.py"}, ["verify"]),
+        ({"tests/test_removed.py"}, ["verify"]),
+        ({"Dockerfile", "main.py"}, ["verify", "verify-image"]),
+    ],
+)
+def test_routes(paths: set[str] | None, expected: list[str]) -> None:
+    assert recipes(paths) == expected
+
+
+@pytest.mark.parametrize("status", [0, 7])
+def test_changed_cli_reports_only_fresh_results(repository: Path, status: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    commit("initial.sql")
+    fake = repository / "just"
+    fake.write_text(f'#!/bin/sh\ntest "$1" = verify || exit 9\ntouch .verification/check.xml\nexit {status}\n')
+    fake.chmod(0o755)
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), str(fake), "missing"])
+    with pytest.raises(SystemExit) as result:
+        runpy.run_path(str(SCRIPT), run_name="__main__")
+    assert result.value.code == status
+    assert json.loads(Path(".verification/changed.json").read_text()) == {
+        "base": "missing",
+        "changed": None,
+        "recipes": ["verify"],
+        "reports": ["check.xml"],
+        "exit_code": status,
+    }
+
+
+def test_stale_report_cannot_make_an_empty_run_pass(repository: Path) -> None:
+    commit("initial.sql")
+    Path(".verification").mkdir()
+    stale = Path(".verification/check.xml")
+    stale.touch()
+    assert main("true", "missing") == 1
+    assert not stale.exists()
