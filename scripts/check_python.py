@@ -124,6 +124,10 @@ def context_assignments(node: ast.AST) -> Iterator[ast.NamedExpr]:
 
 def shadowed_names(node: ast.AST) -> Iterator[str]:
     match node:
+        case ast.If(test=condition):
+            for assignment in context_assignments(condition):
+                yield from shadowed_names(assignment.target)
+            return
         case ast.arg(arg=name) | ast.Name(id=name, ctx=ast.Store()):
             yield name
         case ast.ExceptHandler() | ast.MatchAs() | ast.MatchStar():
@@ -142,7 +146,7 @@ def blocks(tree: ast.stmt) -> Iterator[tuple[ast.AST, list[ast.stmt]]]:
     match tree:
         case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef() | ast.With() | ast.AsyncWith():
             yield tree, tree.body
-        case ast.If() | ast.While() | ast.For() | ast.AsyncFor():
+        case ast.While() | ast.For() | ast.AsyncFor():
             yield tree, tree.body
             yield tree, tree.orelse
         case ast.Match():
@@ -152,21 +156,37 @@ def blocks(tree: ast.stmt) -> Iterator[tuple[ast.AST, list[ast.stmt]]]:
             return
 
 
-def check_try(node: ast.Try | ast.TryStar, values: Bindings) -> Iterator[tuple[int, str]]:
-    paths: list[tuple[ast.AST, list[ast.stmt]]] = [(node, node.body + node.orelse)]
-    paths.extend((handler, handler.body) for handler in node.handlers)
+def is_long_output(value: str | Dynamic) -> bool:
+    return isinstance(value, str) and sum(bool(line.strip()) for line in value.splitlines()) >= 4
+
+
+def shared_bindings(left: Bindings, right: Bindings) -> Bindings:
+    return {
+        name: left[name]
+        for name in left.keys() & right.keys()
+        if left[name] == right[name] or (is_long_output(left[name]) and is_long_output(right[name]))
+    }
+
+
+def check_branches(node: ast.If | ast.Try | ast.TryStar, values: Bindings) -> Iterator[tuple[int, str]]:
+    paths: list[tuple[ast.AST, list[ast.stmt]]]
+    if isinstance(node, ast.If):
+        paths = [(node, node.body), (node, node.orelse)]
+    else:
+        paths = [(node, node.body + node.orelse)]
+        paths.extend((handler, handler.body) for handler in node.handlers)
     common: Bindings | None = None
     cleanup: dict[frozenset[tuple[str, str | Dynamic]], Bindings] = {}
     for scope, body in paths:
         bindings = yield from check_block(scope, body, values)
-        if node.finalbody:
+        if not isinstance(node, ast.If) and node.finalbody:
             key = frozenset(bindings.items())
             if key not in cleanup:
                 cleanup[key] = yield from check_block(node, node.finalbody, bindings)
             bindings = cleanup[key]
         if any(isinstance(stmt, (ast.Raise, ast.Return, ast.Break, ast.Continue)) for stmt in body):
             continue
-        common = bindings if common is None else dict(common.items() & bindings.items())
+        common = bindings if common is None else shared_bindings(common, bindings)
     if common is not None:
         values.clear()
         values.update(common)
@@ -206,10 +226,10 @@ def check_block(
                     values[name] = Dynamic.FUNCTION
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             values.pop(node.name, None)
-        elif isinstance(node, (ast.Try, ast.TryStar)):
-            yield from check_try(node, values)
+        elif isinstance(node, (ast.If, ast.Try, ast.TryStar)):
+            yield from check_branches(node, values)
         for operand, local in comparisons(node, values):
-            if sum(bool(line.strip()) for line in written_text(operand, local).splitlines()) >= 4:
+            if is_long_output(written_text(operand, local)):
                 yield operand.lineno, "Record expected output to a file instead of writing four or more lines by hand."
         for child, block in blocks(node):
             method = isinstance(scope, ast.ClassDef) and isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))

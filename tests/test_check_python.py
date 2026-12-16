@@ -309,3 +309,69 @@ with nullcontext((expected := str(x)) for x in range(3)): pass
 assert result == expected
 """
     assert [line for line, _ in violations(source)] == [3]
+
+
+def test_if_replaces_prior_text_and_keeps_only_definite_expectations() -> None:
+    source = r"""expected = "a\nb\nc\nd"
+if use_cache:
+    expected = cache.read_text()
+else:
+    expected = recorded.read_text()
+assert result == expected
+if first:
+    expected = "a\nb\nc\nd"
+elif second:
+    expected = "1\n2\n3\n4"
+else:
+    expected = "w\nx\ny\nz"
+assert result == expected
+if use_cache:
+    expected = cache.read_text()
+assert result == expected
+"""
+    assert [line for line, _ in violations(source)] == [13]
+
+
+def test_try_keeps_different_expectations_only_when_all_paths_reach_the_cutoff() -> None:
+    source = r"""try:
+    run()
+    expected = "a\nb\nc\nd"
+except ValueError:
+    expected = "1\n2\n3\n4"
+assert result == expected
+try:
+    run()
+    expected = "a\nb\nc\nd"
+except ValueError:
+    expected = "1\n2\n\n3"
+assert result == expected
+"""
+    assert [line for line, _ in violations(source)] == [6]
+
+
+def test_exiting_if_branch_does_not_discard_the_continuing_binding() -> None:
+    source = r"""if invalid:
+    raise ValueError
+else:
+    expected = "one\ntwo\nthree\nfour"
+assert result == expected
+"""
+    assert [line for line, _ in violations(source)] == [5]
+
+
+def test_if_condition_comprehension_does_not_clear_the_outer_binding() -> None:
+    source = r"""expected = "a\nb\nc\nd"
+if any(expected for expected in items):
+    assert result == expected
+assert result == expected
+"""
+    assert [line for line, _ in violations(source)] == [3, 4]
+
+
+def test_assignment_in_if_condition_can_replace_a_literal() -> None:
+    source = r"""expected = "a\nb\nc\nd"
+if expected := path.read_text():
+    assert result == expected
+assert result == expected
+"""
+    assert not list(violations(source))
