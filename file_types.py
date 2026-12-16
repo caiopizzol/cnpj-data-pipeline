@@ -172,6 +172,13 @@ DEPENDENCY_GROUPS = [
 # Flat processing order derived from dependency groups (for sorting)
 PROCESSING_ORDER = [ft for group in DEPENDENCY_GROUPS for ft in group]
 
+ECF_ZIP_PREFIXES = (
+    "ENTIDADES-IMUNES-E-ISENTAS",
+    "ENTIDADES-LUCRO-ARBITRADO",
+    "ENTIDADES-LUCRO-PRESUMIDO",
+    "ENTIDADES-LUCRO-REAL",
+)
+
 # ZIP filename prefix → file type (zip names differ from CSV names inside)
 ZIP_PREFIX_MAP = [
     ("SIMPLES", "SIMPLESCSV"),
@@ -184,10 +191,7 @@ ZIP_PREFIX_MAP = [
     ("EMPRES", "EMPRECSV"),
     ("ESTABELE", "ESTABELE"),
     ("SOCIO", "SOCIOCSV"),
-    ("ENTIDADES-IMUNES-E-ISENTAS", "REGIMETRIBUTARIOCSV"),
-    ("ENTIDADES-LUCRO-ARBITRADO", "REGIMETRIBUTARIOCSV"),
-    ("ENTIDADES-LUCRO-PRESUMIDO", "REGIMETRIBUTARIOCSV"),
-    ("ENTIDADES-LUCRO-REAL", "REGIMETRIBUTARIOCSV"),
+    *((prefix, "REGIMETRIBUTARIOCSV") for prefix in ECF_ZIP_PREFIXES),
 ]
 
 
