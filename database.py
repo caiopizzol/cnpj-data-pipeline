@@ -3,6 +3,7 @@
 import io
 import logging
 import time
+from _thread import LockType
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -47,7 +48,7 @@ class Database:
         self.database_url = database_url
         self.retry_attempts = retry_attempts
         self._pk_cache: dict[str, list[str]] = {}
-        self._replace_lock = Lock()
+        self._replace_locks: dict[str, LockType] = {}
         self._truncated_tables: set[str] = set(pre_truncated) if pre_truncated else set()
         self.conn: connection | None = None
 
@@ -206,7 +207,7 @@ class Database:
 
     def share_replacements(self, parent: "Database") -> None:
         """Coordinate the first committed batch across independent worker connections."""
-        self._replace_lock = parent._replace_lock
+        self._replace_locks = parent._replace_locks
         self._truncated_tables = parent._truncated_tables
 
     def bulk_upsert(self, df: pl.DataFrame, table_name: str, columns: list[str]):
@@ -241,7 +242,7 @@ class Database:
         if df.is_empty():
             return
 
-        with self._replace_lock:
+        with self._replace_locks.setdefault(table_name, Lock()):
             if table_name not in self._truncated_tables:
                 conn = self.connect()
                 try:
