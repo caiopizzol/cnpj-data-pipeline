@@ -348,11 +348,11 @@ Teste: `TestRecipeEmpresasBuscaNomeCounts`. A receita assume um código de munic
 
 ## Carregar Regimes Tributários (ECF)
 
-**CLI · partial.** Usa o compartilhamento WebDAV separado de ECF (`ECF_SHARE_TOKEN`). No PostgreSQL, os dois modos publicam a versão completa da ECF em uma transação. O [teste de integração](tests/integration/test_ecf_refresh.py) cobre correções, falhas e retorno à versão anterior. O Parquet grava `regimes_tributarios.parquet` e `manifest-ecf.json` sem alterar o `manifest.json` mensal.
+**CLI · partial.** Usa o compartilhamento WebDAV separado de ECF (`ECF_SHARE_TOKEN`). No PostgreSQL, os dois modos publicam a versão completa da ECF em uma transação. O [teste de integração](tests/integration/test_ecf_refresh.py) cobre correções, falhas e retorno à versão anterior. O [teste do relatório](tests/integration/test_ecf_evidence.py) confere as contagens da carga e a retomada sem download. O Parquet grava `regimes_tributarios.parquet` e `manifest-ecf.json` sem alterar o `manifest.json` mensal.
 
 ```bash
 uv run --frozen python main.py --ecf --list
-OUTPUT_FORMAT=postgres uv run --frozen python main.py --ecf
+OUTPUT_FORMAT=postgres uv run --frozen python main.py --ecf --ecf-report ecf.json
 OUTPUT_FORMAT=parquet PARQUET_OUTPUT_DIR=./parquet uv run --frozen python main.py --ecf
 uv run --frozen python main.py --ecf --force
 ```

@@ -125,11 +125,14 @@ class Database:
             raise
 
     @contextmanager
-    def ecf_snapshot(self, prefix: str, directory: str, files: list[str], *, replace: bool) -> Generator[None]:
+    def ecf_snapshot(
+        self, prefix: str, directory: str, files: list[str], *, replace: bool, report: bool = False
+    ) -> Generator[dict[str, int]]:
         """Publish all filings and their completion markers in one transaction."""
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute("CREATE TEMP TABLE ecf_stage (LIKE regimes_tributarios INCLUDING DEFAULTS) ON COMMIT DROP")
-            yield
+            totals: dict[str, int] = {}
+            yield totals
 
             if replace:
                 cur.execute("TRUNCATE TABLE regimes_tributarios")
@@ -143,6 +146,13 @@ class Database:
                    SELECT DISTINCT ano, cnpj, cnpj_basico, cnpj_da_scp, forma_de_tributacao, quantidade_de_escrituracoes
                    FROM ecf_stage"""
             )
+            if report:
+                cur.execute("SELECT count(*), sum(quantidade_de_escrituracoes) FROM regimes_tributarios")
+                match cur.fetchone():
+                    case (int() as rows, int() as filings) if rows > 0 and filings > 0:
+                        totals.update(rows=rows, filings=filings)
+                    case _:
+                        raise RuntimeError("Invalid published ECF totals")
             cur.execute(
                 "DELETE FROM processed_files WHERE directory = %s OR directory LIKE %s",
                 (prefix, prefix + "@%"),

@@ -5,6 +5,7 @@ import hashlib
 import logging
 import os
 import tempfile
+from collections import Counter
 from collections.abc import Generator, Iterable, Iterator
 from datetime import datetime
 from pathlib import Path
@@ -81,7 +82,13 @@ def _check_quotes(raw: str, row: list[str]) -> None:
 
 
 def _check_records(
-    lines: Iterable[str], path: Path, file_type: str, *, detailed: bool = False, destination: TextIO | None = None
+    lines: Iterable[str],
+    path: Path,
+    file_type: str,
+    *,
+    detailed: bool = False,
+    destination: TextIO | None = None,
+    ecf_years: Counter[str] | None = None,
 ) -> None:
     raw: list[str] = []
 
@@ -112,17 +119,24 @@ def _check_records(
                 )
             if not detailed and '"' in "".join(row):
                 _check_quotes("".join(raw), row)
+            if ecf_years is not None and is_ecf and record > 1:
+                year = row[-1 if detailed else 0].strip()
+                if len(year) != 4 or not year.isascii() or not year.isdigit() or year.startswith("0"):
+                    raise LayoutDriftError(f"Invalid ECF year in {path.name}, record {record}")
+                ecf_years[year] += 1
             raw.clear()
             record += 1
     except csv.Error as exc:
         raise LayoutDriftError(f"Layout drift in {path.name} ({file_type}), record {record}: {exc}") from exc
 
 
-def check_layout(utf8_file: Path, file_type: str) -> Literal["standard", "detailed"] | None:
+def check_layout(
+    utf8_file: Path, file_type: str, *, ecf_years: Counter[str] | None = None
+) -> Literal["standard", "detailed"] | None:
     """Validate the header and every logical CSV record before loading any batch."""
     layout = _detect_ecf_layout(utf8_file) if file_type == "REGIMETRIBUTARIOCSV" else None
     with open(utf8_file, encoding="utf-8-sig", newline="") as source:
-        _check_records(source, utf8_file, file_type, detailed=layout == "detailed")
+        _check_records(source, utf8_file, file_type, detailed=layout == "detailed", ecf_years=ecf_years)
     return layout
 
 
@@ -144,13 +158,14 @@ def convert_encoding(file_path: Path, file_type: str | None = None) -> Path:
 
 
 def process_file(
-    file_path: Path, batch_size: int = 50000, typed: bool = False
+    file_path: Path, batch_size: int = 50000, typed: bool = False, *, ecf_years: Counter[str] | None = None
 ) -> Generator[tuple[pl.DataFrame, str, list[str]], None, None]:
     """Process a CSV file and yield batches as Polars DataFrames.
 
     Args:
         file_path: CSV file to process.
         batch_size: Polars batch size for streaming reads.
+        ecf_years: Optional counter of input records by year before ECF grouping.
         typed: When true, cast date/numeric columns to their Polars
             typed forms (Date, Float64, Int32). Postgres mode leaves
             this false because the destination column types coerce
@@ -173,7 +188,7 @@ def process_file(
 
     try:
         if file_type == "REGIMETRIBUTARIOCSV":
-            ecf_layout = check_layout(utf8_file, file_type)
+            ecf_layout = check_layout(utf8_file, file_type, ecf_years=ecf_years)
             if ecf_layout is None:
                 return
             if ecf_layout == "detailed":

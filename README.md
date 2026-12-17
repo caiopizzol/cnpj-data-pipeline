@@ -106,13 +106,13 @@ just run --ecf --force            # Reprocessar ECF (PostgreSQL ou Parquet)
 
 ### Atualizações recorrentes
 
-Cada comando executa o pipeline uma vez e encerra. Na carga cadastral, sem `--month`, ele seleciona a competência mais recente disponível. No PostgreSQL, arquivos já processados são ignorados.
-
-Para manter a base atualizada, configure um cron job ou outro scheduler para executar periodicamente `just run` ou `docker compose run --rm pipeline`. Não use `--force` nas execuções agendadas. Uma execução trava o `TEMP_DIR` até terminar: se o agendador iniciar outra enquanto a anterior ainda roda, a nova sai com erro sem tocar em nada. Execuções que precisam rodar ao mesmo tempo devem usar `TEMP_DIR` diferentes.
+Agende `just run` ou `docker compose run --rm pipeline` sem `--force` para carregar a competência mais recente uma vez por execução. O PostgreSQL ignora arquivos já processados. Cada execução trava o `TEMP_DIR` até terminar. Outra execução com o mesmo diretório sai com erro sem tocar nos arquivos. Para executar em paralelo, use diretórios diferentes.
 
 Agende `just run --ecf` separadamente. A ECF não usa `--month`. A carga exige os quatro grupos de arquivos (Real, Presumido, Arbitrado e Imunes/Isentas) antes de substituir dados. A retomada considera os nomes dos arquivos e os metadados disponíveis no WebDAV. Se a fonte mudar o conteúdo sem alterar esses dados, use `just run --ecf --force`.
 
 No PostgreSQL, cada versão da ECF substitui a anterior por completo. O pipeline carrega os arquivos em uma tabela temporária e publica os dados e o registro da carga na mesma transação. Se a carga falhar, a versão anterior continua válida.
+
+Com `just run --ecf --ecf-report ecf.json` (só PostgreSQL), o pipeline remove o relatório anterior ao iniciar a carga e publica o JSON de forma atômica após o commit. O relatório contém `version` (1), `release` e `status`. Se a versão já estiver carregada, o status é `unchanged`. Com `loaded`, `rows` e `filings` contam linhas e escriturações após remover duplicatas. Em `archives`, cada ZIP tem `sha256` e `members`. Cada CSV tem `years` (linhas de entrada por ano, antes do agrupamento) e `staged_rows` (linhas copiadas para a tabela temporária). Se a gravação do relatório falhar após o commit, repita com `--force` para gerar outro.
 
 Se a carga de uma nova versão falhar, rode `just run --ecf` de novo para reprocessar todos os arquivos. Se você usou `--force`, repita `just run --ecf --force`. Sem essa opção, o pipeline pode considerar a versão já processada se os nomes e metadados dos arquivos continuarem iguais.
 
