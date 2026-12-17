@@ -1,42 +1,6 @@
--- recipes/postgres/socios_quality_flags.sql
---
 -- recipeVersion: 3
---
--- Narrow per-socio table of data-quality signals. One row per socio,
--- keyed by socios.socio_id (UUID, deterministic). The old triple
--- (cnpj_basico, identificador_de_socio, cnpj_cpf_do_socio) is kept
--- alongside as lookup columns but is no longer unique (issue #78).
---
--- Only source keys are copied; source values are unchanged. This recipe
--- materializes predicates that consumers can use later in their own clean
--- tables or reports.
---
--- Apply after the pipeline finishes ingest. The *_enriched_lookup_missing
--- flags compare against the enriched lookups, so run that recipe first:
---     psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/reference_domains_enriched.sql
---     psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/socios_quality_flags.sql
---
--- Dependencies: reference_domains_enriched.sql (paises_enriched,
--- qualificacoes_socios_enriched).
---
--- Design notes (see docs/data-audit.md for source-by-source rationale):
---   - Two lookup signals per domain: *_lookup_missing checks the raw MONTHLY
---     lookup (the Receita delivery's internal gaps); *_enriched_lookup_missing
---     checks the ENRICHED lookup (what is still unresolved after official
---     supplemental rows). The two differ on supplemented codes: pais orphans
---     from the SERPRO table, and qualificacao 36 (the legacy Gerente-Delegado
---     code) - see reference_domains_enriched.
---   - representante_is_placeholder uses the observed pair
---     representante_legal='***000000**' and
---     qualificacao_do_representante_legal='00'. The masked CPF form is
---     consistent with public CPF masking rules, but the "sem representante"
---     meaning is empirical.
---   - faixa_etaria_nao_se_aplica reflects the documented '0' value.
---   - Lookup flags are defensive. Some are zero in current snapshots, but
---     keeping them here makes drift visible without mutating the source.
---   - qualificacao_representante_lookup_missing excludes '00' on purpose -
---     that's the placeholder qualification that pairs with the placeholder
---     representante_legal, not an orphan.
+-- Dependencies: reference_domains_enriched.sql after the monthly load.
+-- The representative placeholder is an empirical interpretation. See docs/data-audit.md.
 
 BEGIN;
 

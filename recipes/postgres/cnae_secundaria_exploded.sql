@@ -1,28 +1,6 @@
--- recipes/postgres/cnae_secundaria_exploded.sql
---
 -- recipeVersion: 1
---
--- Side table that explodes the comma-separated cnae_fiscal_secundaria
--- string into one row per (estabelecimento, secondary CNAE code).
--- Lets consumers query "all estabelecimentos with CNAE X as secondary
--- activity" without scanning a string column.
---
--- Apply after the pipeline finishes ingest:
---     psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/cnae_secundaria_exploded.sql
---
--- Design choices (see docs/data-audit.md for the broader recipe roadmap):
---   - Trim whitespace and drop empty entries: handles trailing commas
---     and stray spaces in the source string. Shape-only, deterministic.
---   - Do not deduplicate: if the same code appears twice in the source
---     string for the same estabelecimento, both rows are kept. Preserves
---     source shape. Consumers can deduplicate if needed.
---   - Do not validate against the cnaes lookup. Same preserve-and-measure
---     stance as motivo/pais orphans. Consumers LEFT JOIN cnaes when they
---     want descriptions; orphans surface as NULL there.
---   - Do not check that codes are 7 digits. RFB documents them as
---     7-digit, but anything else is preserved as-is for transparency.
---   - No position column. Adds bytes for a use case nobody has asked
---     for. Easy to add later if needed.
+-- Dependencies: monthly estabelecimentos.
+-- Repeated codes may be significant to consumers auditing the source.
 
 BEGIN;
 
