@@ -165,7 +165,7 @@ class InputRun:
         self, archive: str, path: Path, cfg: PostgresOutput | ParquetOutput, ecf_years: Counter[str] | None = None
     ) -> Generator[tuple["pl.DataFrame", str, list[str]], None, None]:
         changes: Counter[str] | None = Counter() if self.keys and self.cutoff else None
-        member = path.relative_to(self.sources.work).as_posix() if self.sources else path.name
+        member = self.sources.member_name(archive, path) if self.sources else path.name
         filing_keys = (
             partial(self.keys.observe, "regimes_tributarios", archive=archive, member=member)
             if self.keys and self.cutoff is None
@@ -767,6 +767,7 @@ def main(cfg: Config | None = None) -> None:
                         SourceStore(source_dir, downloader.temp_path, tracking_directory, config.output_format, version)
                     )
                     downloader.retain_archive = sources.retain
+                    downloader.retained_members = sources.members
                 if not is_ecf and report is not None:
                     report.update(
                         month=remote_directory,

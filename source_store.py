@@ -40,6 +40,7 @@ class SourceStore:
         self.directory = Path(mkdtemp(dir=root, prefix="run-"))
         self.lock = Lock()
         self.archives: dict[str, str] = {}
+        self.members: dict[tuple[str, Path], str] = {}
         self.metadata = {"version": 1, "release": release, "output": output, "pipeline": version}
         self._publish("started")
 
@@ -107,6 +108,10 @@ class SourceStore:
 
             yield emit
 
+    def member_name(self, archive: str, path: Path) -> str:
+        """ZIP lookups require the original name, including ./ or repeated separators."""
+        return self.members.get((archive, path), path.relative_to(self.work).as_posix())
+
     @contextmanager
     def member(self, archive: str, path: Path) -> Generator[Callable[[int, str, pl.Series], None], None, None]:
         """Use 1-based logical CSV records including any header, never physical line numbers."""
@@ -114,7 +119,7 @@ class SourceStore:
             NamedTemporaryFile(dir=self.directory, prefix="member-", suffix=".jsonl.gz", delete=False) as stream,
             gzip.open(stream, "wt", encoding="utf8", compresslevel=1) as output,
         ):
-            source = path.relative_to(self.work).as_posix()
+            source = self.member_name(archive, path)
             output.write(json.dumps({"archive": archive, "member": source, "sha256": self.archives[archive]}) + "\n")
 
             def record(first: int, rule: str, mask: pl.Series) -> None:

@@ -243,3 +243,28 @@ def test_rejected_record_keeps_archive_without_payload_or_success(
     assert traces(run)["CNAECSV.csv"] == [{"rejected": "LayoutDriftError", "record": 2}]
     assert len(list(root.glob("*.zip"))) == 1
     assert not (tmp_path / "out/manifest.json").exists()
+
+
+@pytest.mark.parametrize(
+    "source_files",
+    [{"Cnaes.zip": {"./nested//CNAECSV.csv": '0000001;"a"\n0000001;"b"\n'}}],
+)
+def test_locators_keep_the_exact_member_name(
+    source_server: tuple[str, Event, list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url, _, _ = source_server
+    root = tmp_path / "source"
+    cfg = Config(
+        database_url="",
+        base_url=url,
+        output_format="parquet",
+        parquet_output_dir=str(tmp_path / "out"),
+        temp_dir=str(tmp_path / "temp"),
+    )
+    monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--source-dir", str(root)])
+    main(cfg)
+    (run,) = root.glob("run-*")
+    (member,) = traces(run)
+    with ZipFile(next(root.glob("*.zip"))) as original:
+        assert original.read(member) == b'0000001;"a"\n0000001;"b"\n'
+    assert [row["member"] for row in duplicates(run)] == [member, member]
