@@ -164,3 +164,23 @@ def test_report_does_not_clobber_parquet_output(tmp_path: Path, monkeypatch: pyt
         main(Config(database_url="", output_format="parquet", parquet_output_dir=str(tmp_path)))
     assert error.value.code == 1
     assert path.read_text() == "previous"
+
+
+@pytest.mark.parametrize("source_files", [{"Cnaes.zip": {"CNAECSV.csv": '"0111301";"Cultivo de café"\n'}}])
+def test_complete_month_reports_unchanged_without_downloading(
+    source_server: tuple[str, Event, list[str]], tmp_path: Path, empty_db: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url, _, downloads = source_server
+    path = tmp_path / "report.json"
+    cfg = Config(database_url=empty_db.database_url, base_url=url, share_token="test", temp_dir=str(tmp_path))
+    monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--monthly-report", str(path)])
+    main(cfg)
+    assert downloads == ["/2024-01/Cnaes.zip"]
+    downloads.clear()
+    main(cfg)
+    report = msgspec.json.decode(path.read_bytes(), type=Report)
+    assert downloads == []
+    assert report["status"] == "unchanged"
+    assert report["skipped"] == ["Cnaes.zip"]
+    assert report["unsupported"] == []
+    assert report["archives"] == {} and report["keys"] == {}
