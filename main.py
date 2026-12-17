@@ -19,11 +19,13 @@ import logging
 import shlex
 import subprocess
 import sys
+from collections import Counter
 from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from threading import Lock
 from typing import TYPE_CHECKING, TextIO
 
@@ -75,6 +77,7 @@ class Arguments(argparse.Namespace):
     month: str | None
     force: bool
     ecf: bool
+    ecf_report: Path | None
 
 
 def parse_args() -> Arguments:
@@ -97,6 +100,12 @@ def parse_args() -> Arguments:
         "--ecf",
         action="store_true",
         help="Process ECF tax regime files instead of monthly cadastral files",
+    )
+    parser.add_argument(
+        "--ecf-report",
+        type=Path,
+        metavar="PATH",
+        help="Write a JSON report for this PostgreSQL --ecf run",
     )
     return parser.parse_args(namespace=Arguments())
 
@@ -335,36 +344,78 @@ def run_parquet(
                 run_post_file_command(parquet_path, command)
 
 
+@contextmanager
+def ecf_report(path: Path | None, lock_path: Path) -> Generator[dict[str, object] | None]:
+    """Replace the report atomically only after the transaction and cleanup succeed."""
+    if path is None:
+        yield None
+        return
+    if path.exists() and path.samefile(lock_path):
+        logger.error("--ecf-report cannot replace the active TEMP_DIR lock")
+        sys.exit(1)
+    path.unlink(missing_ok=True)
+    report: dict[str, object] = {"version": 1}
+    output = NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    pending = Path(output.name)
+    try:
+        with output:
+            yield report
+            json.dump(report, output, sort_keys=True)
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
 def run_ecf_postgres(
-    files: list[str], directory: str, downloader: Downloader, db: "Database", config: PostgresOutput
+    files: list[str],
+    directory: str,
+    downloader: Downloader,
+    db: "Database",
+    config: PostgresOutput,
+    report: dict[str, object] | None = None,
 ) -> None:
+    hashes: dict[str, str] = {}
+    if report is not None:
+        downloader.archive_sha256 = hashes
     copy_lock = Lock()
 
-    def stage_archive(archive: SourceArchive) -> None:
+    def stage_archive(archive: SourceArchive) -> dict[str, object]:
+        members: dict[str, object] = {}
         for path in archive.paths:
+            years: Counter[str] | None = Counter() if report is not None else None
             rows = 0
-            for batch, _, columns in process_file(path, config.batch_size):
+            for batch, _, columns in process_file(path, config.batch_size, ecf_years=years):
                 with copy_lock:
                     db.stage_ecf_batch(batch, columns)
                 rows += len(batch)
             if not rows:
                 raise ValueError(f"Empty source: {path.name}")
+            if years is not None:
+                members[path.name] = {"years": years, "staged_rows": rows}
             logger.info(f"  {path.name}: {rows:,} rows")
             if not config.keep_files:
                 path.unlink(missing_ok=True)
+        return members
 
+    evidence: dict[str, object] = {}
     with (
-        db.ecf_snapshot(ECF_DIRECTORY, directory, files, replace=config.loading_strategy == "replace"),
+        db.ecf_snapshot(
+            ECF_DIRECTORY, directory, files, replace=config.loading_strategy == "replace", report=report is not None
+        ) as totals,
         closing(downloader.download_archives("", files)) as archives,
         ThreadPoolExecutor(max_workers=config.process_workers) as executor,
     ):
         staged = {
             executor.submit(stage_archive, SourceArchive.from_paths(name, paths)): name for paths, name in archives
         }
-        for future in staged:
-            future.result()
+        for future, name in staged.items():
+            members = future.result()
+            if report is not None:
+                evidence[name] = {"sha256": hashes[name], "members": members}
         if sorted(staged.values()) != sorted(files):
             raise ValueError("Incomplete ECF download")
+    if report is not None:
+        report.update(status="loaded", release=directory, archives=evidence, **totals)
 
 
 def replacement_progress(db: "Database", directory: str, *, force: bool) -> set[str]:
@@ -467,17 +518,18 @@ def _try_lock(lock_file: TextIO) -> bool:
 
 
 @contextmanager
-def run_lock(temp_dir: str) -> Generator[None]:
+def run_lock(temp_dir: str) -> Generator[Path]:
     """Lock TEMP_DIR for one run; runs sharing it would delete and append to each other's downloads.
 
     The OS releases the lock when the file closes or the process exits, including when it is killed.
     """
     Path(temp_dir).mkdir(parents=True, exist_ok=True)
-    with open(Path(temp_dir) / ".pipeline.lock", "a") as lock_file:
+    lock_path = Path(temp_dir) / ".pipeline.lock"
+    with open(lock_path, "a") as lock_file:
         if not _try_lock(lock_file):
             logger.error(f"Another run is using TEMP_DIR {temp_dir}; exiting.")
             sys.exit(1)
-        yield
+        yield lock_path
 
 
 def main(cfg: Config | None = None) -> None:
@@ -493,6 +545,11 @@ def main(cfg: Config | None = None) -> None:
 
     if is_ecf and args.month:
         logger.error("--month cannot be used with --ecf (ECF files are not organized by month)")
+        sys.exit(1)
+
+    report_path = args.ecf_report if isinstance(args.ecf_report, Path) else None
+    if report_path is not None and (not is_ecf or args.list or config.output_format != "postgres"):
+        logger.error("--ecf-report requires --ecf with PostgreSQL and cannot be used with --list")
         sys.exit(1)
 
     if args.list:
@@ -512,7 +569,7 @@ def main(cfg: Config | None = None) -> None:
                 sys.stdout.write(f"  {month}\n")
         return
 
-    with run_lock(config.temp_dir):
+    with run_lock(config.temp_dir) as lock_path, ecf_report(report_path, lock_path) as report:
         is_force = args.force is True
         downloader = (
             Downloader(config, share_token=config.ecf_share_token, force_download=is_force)
@@ -571,11 +628,15 @@ def main(cfg: Config | None = None) -> None:
                 ]
                 if missing:
                     raise ValueError(f"Incomplete ECF listing, missing archives: {', '.join(missing)}")
+                if report is not None and len(all_files) != len(set(all_files)):
+                    raise ValueError("Duplicate archive in ECF listing")
                 if db and isinstance(output, PostgresOutput):
                     if not is_force and db.get_processed_files(tracking_directory) == set(all_files):
+                        if report is not None:
+                            report.update(status="unchanged", release=tracking_directory)
                         logger.info("All files already processed!")
                         return
-                    run_ecf_postgres(all_files, tracking_directory, downloader, db, output)
+                    run_ecf_postgres(all_files, tracking_directory, downloader, db, output, report)
                     logger.info("Done!")
                     return
 

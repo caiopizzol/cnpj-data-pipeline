@@ -1464,7 +1464,11 @@ class TestEcfMode:
         mock_member(mock_db, "ensure_schema").assert_called_once_with(include_ecf=True)
         mock_member(mock_db, "clear_processed_files").assert_not_called()
         mock_member(mock_db, "ecf_snapshot").assert_called_once_with(
-            "regimes-tributarios", expected_tracking, ["entidades-lucro-real.zip"], replace=strategy == "replace"
+            "regimes-tributarios",
+            expected_tracking,
+            ["entidades-lucro-real.zip"],
+            replace=strategy == "replace",
+            report=False,
         )
         assert "Skipping unsupported source files: renuncia-irpj-csll.zip" in caplog.text
         mock_member(mock_downloader, "download_archives").assert_called_once_with("", ["entidades-lucro-real.zip"])
@@ -1679,7 +1683,7 @@ class TestEcfMode:
             main(cfg=cfg)
 
         mock_member(mock_db, "ecf_snapshot").assert_called_once_with(
-            "regimes-tributarios", dir_v2, ["entidades-lucro-real.zip"], replace=False
+            "regimes-tributarios", dir_v2, ["entidades-lucro-real.zip"], replace=False, report=False
         )
 
 
