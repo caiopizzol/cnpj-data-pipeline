@@ -8,9 +8,9 @@ Este documento registra o que a Receita Federal entrega, o que o pipeline normal
 
 - **A base já carrega bem:** datas, capital social e encoding têm tratamento suficiente para PostgreSQL e Parquet tipado.
 - **A primeira receita útil é `empresa_detalhe`:** uma linha por estabelecimento, com empresas, tabelas de referência e `dados_simples`.
-- **O próximo caso claro é `cnae_fiscal_secundaria`:** hoje é uma string com códigos separados por vírgula. Uma tabela lateral torna consultas por CNAE secundário mais simples.
+- **A receita `cnae_secundaria_exploded`** separa os códigos de `cnae_fiscal_secundaria` em linhas para facilitar consultas.
 - **Os enums sem tabela de lookup já têm receita:** `reference_domain_labels` materializa rótulos oficiais para `porte`, `situacao_cadastral` e `identificador_matriz_filial`, que o pacote mensal entrega só como código, sem CSV de domínio.
-- **Booleanos e CNPJ formatado ficam para receitas futuras.** São conveniências de uso, não fatos novos da fonte.
+- **Cada aplicação define** como formatar o CNPJ e quais códigos considerar ativos.
 
 ## Como ler a tabela
 
@@ -39,16 +39,16 @@ Este documento registra o que a Receita Federal entrega, o que o pipeline normal
 | `cnpj_basico` + `cnpj_ordem` + `cnpj_dv` | strings de 8+4+2: basico/ordem alfanuméricos (`^[0-9A-Z]{8}$` / `^[0-9A-Z]{4}$`), dv numérico (`^\d{2}$`) — ver CNPJ alfanumérico (julho/2026) | — | — | coluna concatenada `cnpj` em `empresa_detalhe` | alta |
 | `identificador_matriz_filial` | "1" \| "2" no CSV, `INTEGER` em PostgreSQL | tipagem via schema | tipado em Parquet (v1.18+) | descrição (`identificador_matriz_filial_descricao`) em `empresa_detalhe`, via `indicadores_matriz_filial` (`reference_domain_labels`) | baixa |
 | `nome_fantasia` | TEXT, maiúsculas, sem acentos | — | trim (a confirmar) | — | — |
-| `situacao_cadastral` | "01" \| "02" \| "03" \| "04" \| "08" | validação regex | — | descrição (`situacao_cadastral_descricao`) em `empresa_detalhe`, via `situacoes_cadastrais` (`reference_domain_labels`); booleanos (`is_ativa`) em receita futura | baixa |
+| `situacao_cadastral` | "01" \| "02" \| "03" \| "04" \| "08" | validação regex | — | descrição (`situacao_cadastral_descricao`) em `empresa_detalhe`, via `situacoes_cadastrais` (`reference_domain_labels`) | baixa |
 | `data_situacao_cadastral`, `data_inicio_atividade`, `data_situacao_especial` | YYYYMMDD ou "0"/"00000000" | placeholder → null, parse + range check (1900..fim da competência), `DATE` em PostgreSQL | tipado em Parquet (v1.18+) | — | — |
 | `situacao_especial` | TEXT, maiúsculas, já por extenso (não é código) | — | — | já é rótulo legível: sem tabela de domínio aplicável, fica como veio | — |
 | `motivo_situacao_cadastral` | 2 dígitos, string | — | — | descrição em `empresa_detalhe` | alta |
 | `cnae_fiscal_principal` | 7 dígitos, string | validação regex `^\d{7}$` | — | descrição em `empresa_detalhe` | alta |
-| `cnae_fiscal_secundaria` | string com códigos de 7 dígitos separados por vírgula, ex: "5914600,8230002,9001999" | — | — | tabela lateral `estabelecimentos_cnae_secundaria(cnpj_basico, cnpj_ordem, cnpj_dv, cnae_codigo)` | alta |
+| `cnae_fiscal_secundaria` | string com códigos de 7 dígitos separados por vírgula, ex: "5914600,8230002,9001999" | — | — | tabela lateral `cnae_secundaria_exploded(cnpj_basico, cnpj_ordem, cnpj_dv, cnpj, cnae_codigo)` | alta |
 | `pais` | 3 dígitos com zero-padding | padding `zfill(3)` | — | descrição em `empresa_detalhe` (via `paises_enriched`) | baixa |
 | `uf` | 2 letras | validação contra lista de 27 UFs + "EX" | — | — | — |
 | `municipio` | código de município da Receita Federal, string (geralmente 4 dígitos; coluna aceita até 7) | — | — | descrição em `empresa_detalhe` | alta |
-| `tipo_logradouro`, `logradouro`, `numero`, `complemento`, `bairro` | TEXT, maiúsculas, sem acentos | — | — | concatenação em receita futura (opcional) | baixa |
+| `tipo_logradouro`, `logradouro`, `numero`, `complemento`, `bairro` | TEXT, maiúsculas, sem acentos | — | — | concatenação na aplicação | baixa |
 | `cep` | 8 dígitos, string | padding `zfill(8)` quando o valor é exatamente 7 dígitos numéricos (a Receita Federal perde o zero à esquerda em ~0,1% das linhas, sobretudo CEPs `0xxxxxxx` de São Paulo) | — | coluna `cep_status` em `data_quality_flags` | média |
 | `ddd_1`, `telefone_1`, etc. | strings de dígitos, sem formatação | — | — | — | — |
 | `correio_eletronico` | TEXT, maiúsculas | — | — | — | — |
@@ -65,7 +65,7 @@ Este documento registra o que a Receita Federal entrega, o que o pipeline normal
 | `data_entrada_sociedade` | YYYYMMDD | mesma normalização que outras datas | tipado em Parquet (v1.18+) | — | — |
 | `pais` | 3 dígitos zero-padded (já vem assim da fonte) | — | — | descrição em `socios_detalhe` | baixa |
 | `representante_legal` | `***000000**` quando não há | — | — | sinal `representante_is_placeholder` | baixa |
-| `qualificacao_do_representante_legal` | "00" quando não há | — | — | valor sentinela → null em receita futura | baixa |
+| `qualificacao_do_representante_legal` | "00" quando não há | — | — | sinal `representante_is_placeholder` em `socios_quality_flags` quando o código e o CPF indicam ausência | baixa |
 | `faixa_etaria` | "0".."9" ("0" = não se aplica) | validação regex | — | descrições (`socios_detalhe`) | baixa |
 
 ## dados_simples
@@ -87,13 +87,13 @@ No PostgreSQL, todas têm a mesma forma: `(codigo, descricao, data_criacao, data
 
 ## Pontos de atenção da fonte
 
-A entrega mensal da Receita Federal tem alguns desencontros entre arquivos. O pipeline preserva esses valores e o `scripts/data_quality_report.py` mede cada caso. Receitas opcionais podem marcar, mascarar ou transformar valores em `NULL` quando o consumidor quiser essa interpretação. Medições abaixo em 12/05/2026 contra a entrega 2026-04.
+A entrega mensal da Receita Federal tem alguns desencontros entre arquivos. O pipeline preserva esses valores e o `scripts/data_quality_report.py` mede cada caso. As receitas registram sinais de qualidade. Cada aplicação decide se deve mascarar um valor ou tratá-lo como `NULL`. Medições abaixo em 12/05/2026 contra a entrega 2026-04.
 
 - **`estabelecimentos.motivo_situacao_cadastral = '32'`** — 18.672 linhas referenciam um código presente em `Estabelecimentos.csv` mas ausente do `Motivos.csv` da mesma entrega. A tabela `motivos` crua continua refletindo a entrega (sem o 32). A receita `reference_domains_enriched` resolve o código contra a tabela de domínio oficial do SERPRO: `32` = `Inexistente De Fato – Ade/Cosar` (o `15` é o `Inexistente De Fato` simples; `32` é a variante ADE/COSAR). Quem aplica a receita vê a descrição em `motivos_enriched` e em `empresa_detalhe`; quem não aplica continua vendo `NULL`.
 - **`estabelecimentos.pais` órfãos** — 14 códigos distintos, 1.220 linhas. Mais frequentes: `150` (583), `367` (483), `359` (97). Quase todos em `uf='EX'`; nove linhas em UFs brasileiras (códigos `008`, `009`). É uma diferença entre `Estabelecimentos.csv` e `Paises.csv` da mesma entrega. A receita `reference_domains_enriched` resolve os códigos órfãos confirmados na tabela de domínio oficial do SERPRO (ex.: `150` Jersey, `367` Inglaterra, `321` Guernsey, `994` placeholder "A Designar"; a lista completa está na receita). O `150` fica com confiança média no rótulo, porque o Siscomex/ME rotula esse mesmo código como `Guernsey`. Os códigos `008`, `009` e `452` ficam sem resolução: ausentes das fontes suplementares (008/009 aparecem em UFs brasileiras, então são quase certamente lixo de digitação; 452 não está no SERPRO). O SERPRO grava os códigos sem zero-padding (`15`, `42`), enquanto o pipeline preenche `pais` com `zfill(3)`; a receita usa a forma de 3 dígitos para casar com os dados.
 - **`estabelecimentos.uf = 'EX'`** — 170.865 linhas. Padrão observado para registros no exterior: as mesmas linhas costumam ter `NOME DA CIDADE NO EXTERIOR` preenchido e a coluna `pais` preenchida. O layout oficial da Receita Federal não documenta o código `EX` explicitamente; tratamos como código convencional usado pela Receita Federal, não como código oficial citado em norma.
-- **`empresas.capital_social = 999999999999`** — 124 linhas. Valor suspeito de sentinela para capital não informado/desconhecido. O layout oficial da Receita Federal não documenta este sentinela. Preservado para que o sinal continue visível; uma receita pode mascarar.
-- **`socios.representante_legal = '***000000**'` + `qualificacao_do_representante_legal = '00'`** — 26.730.045 linhas (97% dos sócios). A forma `***000000**` é consistente com a regra pública de mascaramento de CPF (LDO 2018, art. 129 §2º — ocultar os três primeiros dígitos e os dois dígitos verificadores), aplicada sobre um CPF de origem `00000000000`. A leitura "sem representante legal separado" é empírica (97% dos registros), não documentada. Preservado; uma receita pode expor `has_representante_legal` quando o consumidor quiser tratar como `NULL`.
+- **`empresas.capital_social = 999999999999`** — 124 linhas. Valor suspeito de sentinela para capital não informado/desconhecido. O layout oficial da Receita Federal não documenta este sentinela. A receita `data_quality_flags` registra o sinal `capital_social_is_suspicious_sentinel`.
+- **`socios.representante_legal = '***000000**'` + `qualificacao_do_representante_legal = '00'`** — 26.730.045 linhas (97% dos sócios). A forma `***000000**` é consistente com a regra pública de mascaramento de CPF (LDO 2018, art. 129 §2º — ocultar os três primeiros dígitos e os dois dígitos verificadores), aplicada sobre um CPF de origem `00000000000`. A leitura "sem representante legal separado" é empírica (97% dos registros), não documentada. A receita `socios_quality_flags` marca o par com `representante_is_placeholder`.
 - **`estabelecimentos.cep` residual após padding** — após o `zfill(8)` aplicado a valores com exatamente 7 dígitos numéricos (v1.21.0+), restam ~2.914 valores não conformes (`'0'`, `'       0'`, 8 caracteres com letras, etc.). Preservados como vieram. Resumo da política:
   - Correios define CEP como 8 algarismos numéricos.
   - A Receita Federal entrega alguns CEPs com 7 dígitos numéricos.
@@ -175,9 +175,9 @@ A receita `recipes/postgres/empresa_detalhe.sql` implementa:
 - **LEFT JOIN** com `dados_simples`: inclui colunas cruas (`opcao_pelo_simples`, datas, `opcao_pelo_mei`). Sem booleanos derivados.
 - **Coluna `cnpj`** = `cnpj_basico || cnpj_ordem || cnpj_dv`: evita repetir a concatenação em consultas.
 - **`CREATE TABLE AS`**: modelo esperado para receitas aplicadas depois do ingest.
-- **Código cru ao lado do rótulo, sem substituição**: a descrição entra como coluna adicional (`situacao_cadastral_descricao`, `porte_descricao`, `identificador_matriz_filial_descricao`); o código cru continua na linha (`situacao_cadastral` segue "02"). Sem booleanos (`is_ativa`, `is_matriz`) — esses ficam para receitas futuras.
+- **Código cru ao lado do rótulo, sem substituição**: a descrição entra como coluna adicional (`situacao_cadastral_descricao`, `porte_descricao`, `identificador_matriz_filial_descricao`); o código cru continua na linha (`situacao_cadastral` segue "02"). A aplicação pode derivar `is_ativa` e `is_matriz` a partir desses códigos.
 
-## Receitas disponíveis e próximas possibilidades
+## Receitas disponíveis
 
 1. **`data_quality_flags`** (v1.22.0+, recipeVersion 2 com os sinais enriquecidos) — tabela estreita, uma linha por estabelecimento, com sinais sem mutação de valor: `cep_status`, `is_exterior`, `pais_lookup_missing`, `motivo_lookup_missing`, `pais_enriched_lookup_missing`, `motivo_enriched_lookup_missing`, `capital_social_is_suspicious_sentinel`. Os pares `*_lookup_missing` (mensal) e `*_enriched_lookup_missing` (enriquecido) ficam separados de propósito: o primeiro mede a lacuna interna da entrega; o segundo mede o que continua sem resolução depois das linhas suplementares oficiais (depende de `reference_domains_enriched`). Sócios ficam em `socios_quality_flags` por terem grão diferente.
 2. **`cnae_secundaria_exploded`** (v1.24.0+) — tabela lateral que faz unnest de `cnae_fiscal_secundaria`. Uma linha por (estabelecimento, CNAE secundário). Medido em 12/05/2026 contra a entrega 2026-04: 33.187.235 estabelecimentos com `cnae_fiscal_secundaria` preenchido produzem 119.193.214 linhas; 100% dos códigos são 7 dígitos numéricos, zero órfãos contra `cnaes`. Sem deduplicação (preserva a forma da fonte), sem `position`, sem JOIN com descrições.

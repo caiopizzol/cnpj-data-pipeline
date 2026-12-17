@@ -15,7 +15,7 @@ psql "$DATABASE_URL" -c "DELETE FROM processed_files WHERE directory = '2026-05'
 just run --month 2026-05
 ```
 
-O `psql -f initial.sql` é necessário porque `ensure_schema()` só roda em bancos sem `processed_files`. Derrubar apenas `socios` (e as tabelas-receita) não dispara o bootstrap automático.
+O `psql -f initial.sql` é necessário porque `ensure_schema()` só roda em bancos sem `processed_files`. Após a carga, execute novamente as [receitas](../recipes/README.md#como-aplicar) que usa. Para `socios_quality_flags`, rode antes `reference_domains_enriched`. Para `socios_detalhe`, rode também `reference_domain_labels`.
 
 Se preferir recarregar o mês inteiro em vez de só sócios:
 

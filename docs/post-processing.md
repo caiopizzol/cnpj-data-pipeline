@@ -2,7 +2,7 @@
 
 Esta página define o que o pipeline faz, o que ele não faz, e onde entram as receitas SQL opcionais.
 
-> **Regra simples:** o pipeline preserva e mede. Receitas interpretam.
+> **Regra simples:** o pipeline preserva e mede. As receitas compartilhadas acrescentam referências e indicadores. Cada aplicação define suas regras de limpeza e busca.
 
 ## Princípios
 
@@ -10,7 +10,7 @@ Esta página define o que o pipeline faz, o que ele não faz, e onde entram as r
 
 2. **A saída é normalizada.** Datas inválidas, anteriores a 1900 ou posteriores ao último dia da competência viram nulo, exceto exclusões futuras do Simples e MEI. Capital negativo vira nulo. O identificador ausente de sócio recebe catorze zeros. Para recuperar valores originais, use `KEEP_DOWNLOADED_FILES=true` e arquive os ZIPs com acesso e retenção controlados. Confira os hashes antes de reprocessar.
 
-3. **Tabelas derivadas vivem como receitas SQL.** Denormalizações como `empresa_detalhe`, tabelas de busca por prefixo e agregações por UF/CNAE não fazem parte da carga padrão. Quando fizerem sentido para mais de um consumidor, entram como arquivos SQL em `recipes/`, aplicados manualmente.
+3. **Tabelas derivadas compartilhadas ficam em `recipes/`.** Execute manualmente as receitas de que precisar, como `empresa_detalhe`. Mantenha na aplicação as tabelas de busca por prefixo e os totais por UF ou CNAE.
 
 4. **Receitas são opcionais e legíveis.** O usuário abre o `.sql`, lê o que ele faz, copia, modifica ou ignora. Não há código Python escondido criando tabelas derivadas.
 

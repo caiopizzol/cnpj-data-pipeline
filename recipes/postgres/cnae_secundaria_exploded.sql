@@ -15,7 +15,7 @@
 --     and stray spaces in the source string. Shape-only, deterministic.
 --   - Do not deduplicate: if the same code appears twice in the source
 --     string for the same estabelecimento, both rows are kept. Preserves
---     source shape. A future clean recipe can dedup if needed.
+--     source shape. Consumers can deduplicate if needed.
 --   - Do not validate against the cnaes lookup. Same preserve-and-measure
 --     stance as motivo/pais orphans. Consumers LEFT JOIN cnaes when they
 --     want descriptions; orphans surface as NULL there.

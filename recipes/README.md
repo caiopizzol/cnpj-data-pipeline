@@ -2,14 +2,14 @@
 
 Receitas são arquivos SQL opcionais para quem quer uma camada além da carga bruta. O pipeline não roda esses arquivos automaticamente. Você lê, escolhe, adapta e executa quando fizer sentido.
 
-A regra está em [../docs/post-processing.md](../docs/post-processing.md): o pipeline preserva e mede. Receitas interpretam.
+As receitas compartilhadas preservam os valores de origem. Cada aplicação define suas regras de limpeza e busca. Veja [Normalização e receitas](../docs/post-processing.md).
 
 ## Disponíveis
 
 | Receita | Arquivo | O que faz |
 |---|---|---|
-| `reference_domains_enriched` | [`postgres/reference_domains_enriched.sql`](postgres/reference_domains_enriched.sql) | Materializa `motivos_enriched`, `paises_enriched` e `qualificacoes_socios_enriched`: a tabela mensal mais linhas suplementares oficiais (SERPRO/Receita ODS) para códigos ausentes do mês, com proveniência por linha. Não altera as tabelas cruas. Pré-requisito de `empresa_detalhe`. |
-| `reference_domain_labels` | [`postgres/reference_domain_labels.sql`](postgres/reference_domain_labels.sql) | Materializa `portes_empresa`, `situacoes_cadastrais`, `indicadores_matriz_filial`, `identificadores_socio` e `faixas_etarias`: dicionários estáticos oficiais para os enums de `porte`, `situacao_cadastral`, `identificador_matriz_filial`, `identificador_de_socio` e `faixa_etaria`, que o pacote mensal entrega só como código, sem CSV de domínio. Não altera as tabelas cruas. Pré-requisito de `empresa_detalhe` e `socios_detalhe`. |
+| `reference_domains_enriched` | [`postgres/reference_domains_enriched.sql`](postgres/reference_domains_enriched.sql) | Materializa `motivos_enriched`, `paises_enriched` e `qualificacoes_socios_enriched`: a tabela mensal mais linhas suplementares oficiais (SERPRO/Receita ODS) para códigos ausentes do mês, com proveniência por linha. Não altera as tabelas cruas. Pré-requisito de `empresa_detalhe`, `socios_detalhe`, `data_quality_flags` e `socios_quality_flags`. |
+| `reference_domain_labels` | [`postgres/reference_domain_labels.sql`](postgres/reference_domain_labels.sql) | Materializa `portes_empresa`, `situacoes_cadastrais`, `indicadores_matriz_filial`, `identificadores_socio` e `faixas_etarias`: dicionários estáticos oficiais para os enums de `porte`, `situacao_cadastral`, `identificador_matriz_filial`, `identificador_de_socio` e `faixa_etaria`, que o pacote mensal entrega só como código, sem CSV de domínio. Não altera as tabelas cruas. Pré-requisito de `empresa_detalhe`, `socios_detalhe` e `regimes_tributarios_detalhe`. |
 | `empresa_detalhe` | [`postgres/empresa_detalhe.sql`](postgres/empresa_detalhe.sql) | Junta empresas, estabelecimentos, tabelas de referência (descrições de motivo/país/qualificação vêm das tabelas enriquecidas; descrições de porte/situação/matriz-filial vêm das tabelas de rótulos) e dados do Simples Nacional em uma tabela por estabelecimento. Preserva códigos e valores da fonte. |
 | `data_quality_flags` | [`postgres/data_quality_flags.sql`](postgres/data_quality_flags.sql) | Mede sinais de qualidade por estabelecimento, sem alterar valores. |
 | `cnae_secundaria_exploded` | [`postgres/cnae_secundaria_exploded.sql`](postgres/cnae_secundaria_exploded.sql) | Transforma `cnae_fiscal_secundaria` em uma tabela lateral: uma linha por CNAE secundário. |
@@ -25,16 +25,16 @@ Depois da carga (`just run`), rode apenas as receitas que você precisa. Cada re
 ```bash
 set -e
 
-# Domínios de referência enriquecidos (pré-requisito de empresa_detalhe)
+# Domínios enriquecidos para as tabelas de estabelecimentos e sócios, inclusive os sinais de qualidade
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/reference_domains_enriched.sql
 
-# Rótulos estáticos de domínio (pré-requisito de empresa_detalhe)
+# Rótulos para empresa_detalhe, socios_detalhe e regimes_tributarios_detalhe
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/reference_domain_labels.sql
 
 # Tabela denormalizada para consulta (depende de reference_domains_enriched e reference_domain_labels)
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/empresa_detalhe.sql
 
-# Sinais de qualidade de estabelecimentos
+# Sinais de qualidade de estabelecimentos (depende de reference_domains_enriched)
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/data_quality_flags.sql
 
 # CNAEs secundários em tabela lateral
@@ -43,7 +43,7 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/cnae_secundaria_expl
 # Hierarquia CNAE (seção/divisão/grupo/classe) por subclasse
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/cnaes_hierarquia.sql
 
-# Sinais de qualidade por sócio
+# Sinais de qualidade por sócio (depende de reference_domains_enriched)
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/socios_quality_flags.sql
 
 # Tabela por sócio com descrições (depende de reference_domains_enriched e reference_domain_labels)
