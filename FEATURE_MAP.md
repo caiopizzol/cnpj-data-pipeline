@@ -60,7 +60,7 @@ uv run --frozen pytest tests/integration -q
 ```
 
 Use o PostgreSQL acima: os testes criam e removem `cnpj_test`, `cnpj_test_empty` e `cnpj_test_source`.
-Nas receitas, a classe indicada fica em [tests/integration](tests/integration); o método `test_recipe_executes` confirma a criação das tabelas.
+As classes em [tests/integration](tests/integration) verificam as regras de cada receita. O [teste de saída](tests/integration/test_recipe_output.py) compara as tabelas criadas com os [resultados gravados](tests/expected/recipes) para dados sintéticos.
 Todas as receitas partem do banco de teste carregado. Cada bloco já inclui suas dependências.
 
 ## Listar meses

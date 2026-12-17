@@ -14,14 +14,6 @@ class TestRecipeSociosDetalhe:
 
     RECIPE_PATH = RECIPES_DIR / "socios_detalhe.sql"
 
-    def test_recipe_executes(self, test_db: Database) -> None:
-        """The recipe SQL should parse and execute. It depends on the enriched
-        lookups and the static label tables, so apply those first."""
-
-        with test_db.connect().cursor() as cur:
-            cur.execute("SELECT 1 FROM information_schema.tables WHERE table_name = 'socios_detalhe'")
-            assert cur.fetchone() is not None, "socios_detalhe table not created"
-
     def test_row_count_matches_socios(self, test_db: Database) -> None:
         """Every lookup is 1:1 on its codigo key, so the five LEFT JOINs neither
         drop nor multiply rows: one socios_detalhe row per socios row."""
@@ -35,32 +27,6 @@ class TestRecipeSociosDetalhe:
         with test_db.connect().cursor() as cur:
             cur.execute("SELECT socio_id, COUNT(*) FROM socios_detalhe GROUP BY socio_id HAVING COUNT(*) > 1")
             assert cur.fetchall() == [], "socios_detalhe has duplicate socio_id"
-
-    def test_identificador_descriptions_resolve(self, test_db: Database) -> None:
-        """The sócio-type code resolves to its label for every fixture value."""
-        expected = {"1": "Pessoa Jurídica", "2": "Pessoa Física", "3": "Estrangeiro"}
-        with test_db.connect().cursor() as cur:
-            for codigo, descricao in expected.items():
-                cur.execute(
-                    "SELECT DISTINCT identificador_de_socio_descricao FROM socios_detalhe "
-                    "WHERE identificador_de_socio = %s",
-                    (codigo,),
-                )
-                rows = [r[0] for r in cur.fetchall()]
-                assert rows == [descricao], f"identificador {codigo} resolved to {rows!r}"
-
-    def test_faixa_etaria_descriptions_resolve(self, test_db: Database) -> None:
-        """Age-band codes resolve to their labels, including '0' (Não se aplica),
-        which this recipe keeps as a real value."""
-        expected = {"0": "Não se aplica", "6": "51 a 60 anos", "9": "Maiores de 80 anos"}
-        with test_db.connect().cursor() as cur:
-            for codigo, descricao in expected.items():
-                cur.execute(
-                    "SELECT DISTINCT faixa_etaria_descricao FROM socios_detalhe WHERE faixa_etaria = %s",
-                    (codigo,),
-                )
-                rows = [r[0] for r in cur.fetchall()]
-                assert rows == [descricao], f"faixa {codigo} resolved to {rows!r}"
 
     def test_descriptions_consistent_with_lookups(self, test_db: Database) -> None:
         """Every description column equals the LEFT JOIN of its raw code against

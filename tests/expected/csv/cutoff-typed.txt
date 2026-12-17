@@ -1,0 +1,24 @@
+As of 2024-02-29
+SIMPLESCSV.csv (latin1)
+;;0;20241231;;;20250101
+;;00000000;20241231;;;20250101
+;;;20241231;;;20250101
+;;20230229;20241231;;;20250101
+;;18991231;20241231;;;20250101
+;;19000101;20241231;;;20250101
+;;20240229;20241231;;;20250101
+;;20240301;20241231;;;20250101
+
+typed
+cnpj_basico (String) = [null, null, null, null, null, null, null, null]
+opcao_pelo_simples (String) = [null, null, null, null, null, null, null, null]
+data_opcao_pelo_simples (Date) = [null, null, null, null, null, "1900-01-01", "2024-02-29", null]
+data_exclusao_do_simples (Date) = ["2024-12-31", "2024-12-31", "2024-12-31", "2024-12-31", "2024-12-31", "2024-12-31", "2024-12-31", "2024-12-31"]
+opcao_pelo_mei (String) = [null, null, null, null, null, null, null, null]
+data_opcao_pelo_mei (Date) = [null, null, null, null, null, null, null, null]
+data_exclusao_do_mei (Date) = ["2025-01-01", "2025-01-01", "2025-01-01", "2025-01-01", "2025-01-01", "2025-01-01", "2025-01-01", "2025-01-01"]
+{
+  "data_opcao_pelo_simples.invalid_date": 1,
+  "data_opcao_pelo_simples.out_of_range": 2,
+  "data_opcao_pelo_simples.placeholder": 2
+}

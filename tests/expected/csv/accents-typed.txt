@@ -1,0 +1,12 @@
+empresas
+EMPRECSV.csv (latin1)
+"12345678";"AÇÚCAR COMÉRCIO LTDA";"2062";"49";"100,00";"01";""
+
+typed
+cnpj_basico (String) = ["12345678"]
+razao_social (String) = ["AÇÚCAR COMÉRCIO LTDA"]
+natureza_juridica (String) = ["2062"]
+qualificacao_responsavel (String) = ["49"]
+capital_social (Float64) = [100.0]
+porte (String) = ["01"]
+ente_federativo_responsavel (String) = [null]

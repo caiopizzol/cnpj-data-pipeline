@@ -15,14 +15,6 @@ class TestRecipeSociosQualityFlags:
 
     RECIPE_PATH = RECIPES_DIR / "socios_quality_flags.sql"
 
-    def test_recipe_executes(self, test_db: Database) -> None:
-        """The recipe SQL should parse and execute without errors. The enriched
-        flags depend on the enriched lookups, so apply those first."""
-
-        with test_db.connect().cursor() as cur:
-            cur.execute("SELECT 1 FROM information_schema.tables WHERE table_name = 'socios_quality_flags'")
-            assert cur.fetchone() is not None, "socios_quality_flags table not created"
-
     def test_row_count_matches_socios(self, test_db: Database) -> None:
         """The recipe is one row per socios row."""
         socios = count_rows(test_db, "socios")

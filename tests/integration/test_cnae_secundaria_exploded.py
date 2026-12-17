@@ -15,13 +15,6 @@ class TestRecipeCnaeSecundariaExploded:
 
     RECIPE_PATH = RECIPES_DIR / "cnae_secundaria_exploded.sql"
 
-    def test_recipe_executes(self, test_db: Database) -> None:
-        """The recipe SQL should parse and execute without errors."""
-
-        with test_db.connect().cursor() as cur:
-            cur.execute("SELECT 1 FROM information_schema.tables WHERE table_name = 'cnae_secundaria_exploded'")
-            assert cur.fetchone() is not None, "cnae_secundaria_exploded table not created"
-
     def test_row_count_matches_string_split_cardinality(self, test_db: Database) -> None:
         """Output cardinality should match the trimmed non-empty entries from
         cnae_fiscal_secundaria. No rows are gained through joins."""

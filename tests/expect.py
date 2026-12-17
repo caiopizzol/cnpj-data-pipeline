@@ -8,6 +8,7 @@ from pathlib import Path
 from zipfile import ZipInfo
 
 import msgspec
+import polars as pl
 
 Expect = Callable[[str, str], None]
 
@@ -38,3 +39,15 @@ def report_text(path: Path, sources: dict[str, dict[str, str]], *, monthly: bool
         assert report["pipeline"] == version("cnpj-data-pipeline")
         report["pipeline"] = "<installed version>"
     return "Source files\n" + pretty(sources) + "Report\n" + pretty(report)
+
+
+def frame_text(frame: pl.DataFrame) -> str:
+    return "".join(
+        f"{column.name} ({column.dtype}) = {json.dumps(column.to_list(), ensure_ascii=False, default=str)}\n"
+        for column in frame
+    )
+
+
+def csv_text(source: Path, frame: pl.DataFrame, typed: bool, *, encoding: str = "latin1") -> str:
+    mode = "typed" if typed else "strings"
+    return f"{source.name} ({encoding})\n{source.read_text(encoding=encoding)}\n{mode}\n{frame_text(frame)}"

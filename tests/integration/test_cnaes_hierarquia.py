@@ -1,4 +1,3 @@
-import msgspec
 import pytest
 
 from database import Database
@@ -12,44 +11,6 @@ from tests.integration.support import (
 @pytest.mark.usefixtures("cnaes_hierarquia")
 class TestRecipeCnaesHierarquia:
     """Verify cnaes hierarquia against prepared PostgreSQL fixtures."""
-
-    _SECTION_RANGES = {
-        "A": [(1, 3)],
-        "B": [(5, 9)],
-        "C": [(10, 33)],
-        "D": [(35, 35)],
-        "E": [(36, 39)],
-        "F": [(41, 43)],
-        "G": [(45, 47)],
-        "H": [(49, 53)],
-        "I": [(55, 56)],
-        "J": [(58, 63)],
-        "K": [(64, 66)],
-        "L": [(68, 68)],
-        "M": [(69, 75)],
-        "N": [(77, 82)],
-        "O": [(84, 84)],
-        "P": [(85, 85)],
-        "Q": [(86, 88)],
-        "R": [(90, 93)],
-        "S": [(94, 96)],
-        "T": [(97, 97)],
-        "U": [(99, 99)],
-    }
-
-    @classmethod
-    def _expected_secao(cls, divisao: str) -> str | None:
-        n = int(divisao)
-        for secao, ranges in cls._SECTION_RANGES.items():
-            if any(lo <= n <= hi for lo, hi in ranges):
-                return secao
-        return None
-
-    def test_recipe_executes(self, test_db: Database) -> None:
-        """The recipe SQL should parse and execute, creating the table."""
-        with test_db.connect().cursor() as cur:
-            cur.execute("SELECT 1 FROM information_schema.tables WHERE table_name = 'cnaes_hierarquia'")
-            assert cur.fetchone() is not None, "cnaes_hierarquia table not created"
 
     def test_row_count_matches_cnaes(self, test_db: Database) -> None:
         """Grain is one row per cnaes.codigo - same cardinality as cnaes."""
@@ -89,19 +50,16 @@ class TestRecipeCnaesHierarquia:
             nulls = fetch_row(cur)[0]
         assert nulls == 0, f"{nulls} rows have NULL secao - a divisão is missing from the official map"
 
-    def test_secao_matches_official_map(self, test_db: Database) -> None:
-        """Every row's secao must equal the seção the official IBGE CNAE 2.3
-        divisão->seção correspondence assigns to its divisão. Checked against an
-        independent restatement of the mapping (not imported from the recipe)."""
+    def test_secao_is_constant_within_each_divisao(self, test_db: Database) -> None:
+        """All subclasses in a division share the section recorded for that division."""
         with test_db.connect().cursor() as cur:
-            cur.execute("SELECT codigo, divisao, secao FROM cnaes_hierarquia")
-            rows = msgspec.convert(cur.fetchall(), type=list[tuple[str, str, str]])
-        mismatches = [
-            (codigo, divisao, secao, self._expected_secao(divisao))
-            for codigo, divisao, secao in rows
-            if secao != self._expected_secao(divisao)
-        ]
-        assert not mismatches, f"secao mismatches vs official map: {mismatches[:10]}"
+            cur.execute("""
+                SELECT divisao, array_agg(DISTINCT secao)
+                FROM cnaes_hierarquia
+                GROUP BY divisao
+                HAVING COUNT(DISTINCT secao) > 1
+            """)
+            assert cur.fetchall() == []
 
     def test_codigo_is_unique(self, test_db: Database) -> None:
         """codigo is the natural key - one row per subclasse."""

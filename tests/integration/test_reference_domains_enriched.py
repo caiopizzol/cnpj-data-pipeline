@@ -26,17 +26,6 @@ class TestRecipeReferenceDomainsEnriched:
         "notes",
     }
 
-    def test_recipe_executes(self, test_db: Database) -> None:
-        """The recipe SQL should parse and execute, creating all three tables."""
-
-        for table in self.ENRICHED_TABLES:
-            with test_db.connect().cursor() as cur:
-                cur.execute(
-                    "SELECT 1 FROM information_schema.tables WHERE table_name = %s",
-                    (table,),
-                )
-                assert cur.fetchone() is not None, f"{table} not created"
-
     def test_provenance_schema(self, test_db: Database) -> None:
         """Every enriched table exposes the same provenance columns."""
         for table in self.ENRICHED_TABLES:
@@ -101,45 +90,6 @@ class TestRecipeReferenceDomainsEnriched:
         assert is_supplemental is True
         assert isinstance(source_url, str) and source_url.startswith("https://bcadastros.serpro.gov.br/")
         assert confidence == "high"
-
-    def test_pais_supplemental_codes(self, test_db: Database) -> None:
-        """The SERPRO-confirmed orphan country codes resolve via supplemental
-        rows with their official labels; codes absent from every official table
-        stay unresolved (no row)."""
-        expected = {
-            "015": "ALAND, ILHAS",
-            "042": "ANTÁRTICA",
-            "150": "JERSEY, ILHA DO CANAL",
-            "151": "CANÁRIAS, ILHAS",
-            "200": "CURACAO",
-            "321": "GUERNSEY",
-            "359": "MAN, ILHA DE",
-            "367": "INGLATERRA",
-            "393": "JERSEY",
-            "449": "MACEDÔNIA, ANT.REP.IUGOSLAVA",
-            "498": "MONTENEGRO",
-            "578": "PALESTINA",
-            "678": "SAINT KITTS E NEVIS",
-            "693": "SAO BARTOLOMEU",
-            "699": "SÃO MARTINHO, ILHA DE (PARTE HOLANDESA)",
-            "737": "SERVIA",
-            "755": "SVALBARD E JAN MAYEN",
-            "994": "A DESIGNAR",
-        }
-        with test_db.connect().cursor() as cur:
-            for codigo, descricao in expected.items():
-                cur.execute(
-                    "SELECT descricao, is_supplemental, source_kind FROM paises_enriched WHERE codigo = %s",
-                    (codigo,),
-                )
-                row = fetch_row(cur)
-                assert row is not None, f"pais {codigo} missing from paises_enriched"
-                assert row[0] == descricao, f"pais {codigo}: {row[0]!r}"
-                assert row[1] is True and row[2] == "serpro_dominio"
-
-            for codigo in ("008", "009", "452"):
-                cur.execute("SELECT 1 FROM paises_enriched WHERE codigo = %s", (codigo,))
-                assert cur.fetchone() is None, f"pais {codigo} should stay unresolved"
 
     def test_qualificacao_36_legacy_supplement(self, test_db: Database) -> None:
         """Code 36 (Gerente-Delegado) is a legacy qualification - documented in

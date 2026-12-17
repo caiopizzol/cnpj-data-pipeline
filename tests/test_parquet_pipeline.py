@@ -13,11 +13,17 @@ from polars.testing import assert_frame_equal
 from config import Config
 from main import main
 from parquet_writer import Manifest
+from tests.expect import Expect, frame_text, pretty
 
 
 @pytest.mark.parametrize("workers", [1, 2])
 def test_parquet_download_and_retry_match_clean_export(
-    source_server: tuple[str, Event, list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workers: int
+    expect: Expect,
+    source_files: dict[str, dict[str, str]],
+    source_server: tuple[str, Event, list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    workers: int,
 ) -> None:
     base_url, fail_second_shard, downloads = source_server
     monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--month", "2024-01"])
@@ -47,19 +53,9 @@ def test_parquet_download_and_retry_match_clean_export(
         "/2024-01/Empresas0.zip",
         "/2024-01/Empresas1.zip",
     ]
-    cnaes = pl.DataFrame({"codigo": ["0111301"], "descricao": ["Cultivo de café"]})
-    empresas = pl.DataFrame(
-        {
-            "cnpj_basico": ["00000001", "00000002"],
-            "razao_social": ["Café Brasil", "Ação Comércio"],
-            "natureza_juridica": ["2062", "2062"],
-            "qualificacao_responsavel": ["49", "49"],
-            "capital_social": [1234.56, 50.0],
-            "porte": ["01", "03"],
-            "ente_federativo_responsavel": [None, None],
-        },
-        schema_overrides={"ente_federativo_responsavel": pl.String},
-    )
+    cnaes = pl.read_parquet(clean / "cnaes.parquet")
+    empresas = pl.read_parquet(clean / "empresas.parquet").sort("cnpj_basico")
+    expect("exports/typed", pretty(source_files) + "cnaes\n" + frame_text(cnaes) + "empresas\n" + frame_text(empresas))
 
     cfg = replace(cfg, temp_dir=str(tmp_path / "retry-downloads"), parquet_output_dir=str(retried))
     fail_second_shard.set()

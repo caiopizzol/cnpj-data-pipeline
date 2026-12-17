@@ -1,0 +1,36 @@
+INSERT INTO motivos (codigo, descricao) VALUES ('00', 'Sem motivo');
+INSERT INTO paises (codigo, descricao) VALUES ('076', 'Brasil');
+INSERT INTO qualificacoes_socios (codigo, descricao) VALUES ('05', 'Administrador');
+Apply reference_domains_enriched
+
+motivos_enriched (2 rows)
+codigo (character varying), descricao (text), source_kind (text), source_url (text), is_supplemental (boolean), confidence (text), notes (text)
+["00", "Sem motivo", "receita_monthly", null, false, "high", null]
+["32", "Inexistente De Fato – Ade/Cosar", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/motivo_situacao_cadastral.csv", true, "high", "Ausente do Motivos.csv mensal; presente na tabela de domínio SERPRO. Código 15 = \"Inexistente De Fato\"; 32 é a variante ADE/COSAR."]
+
+paises_enriched (19 rows)
+codigo (character varying), descricao (text), source_kind (text), source_url (text), is_supplemental (boolean), confidence (text), notes (text)
+["015", "ALAND, ILHAS", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/pais.csv", true, "high", null]
+["042", "ANTÁRTICA", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/pais.csv", true, "high", null]
+["076", "Brasil", "receita_monthly", null, false, "high", null]
+["150", "JERSEY, ILHA DO CANAL", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/pais.csv", true, "medium", "SERPRO rotula \"Jersey\"; a tabela Siscomex/ME rotula \"Guernsey\" o mesmo código. Validade do código alta; rótulo divergente entre fontes."]
+["151", "CANÁRIAS, ILHAS", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/pais.csv", true, "high", null]
+["200", "CURACAO", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/pais.csv", true, "high", null]
+["321", "GUERNSEY", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/pais.csv", true, "high", null]
+["359", "MAN, ILHA DE", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/pais.csv", true, "high", null]
+["367", "INGLATERRA", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/pais.csv", true, "high", null]
+["393", "JERSEY", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/pais.csv", true, "high", null]
+["449", "MACEDÔNIA, ANT.REP.IUGOSLAVA", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/pais.csv", true, "high", null]
+["498", "MONTENEGRO", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/pais.csv", true, "high", null]
+["578", "PALESTINA", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/pais.csv", true, "high", null]
+["678", "SAINT KITTS E NEVIS", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/pais.csv", true, "high", null]
+["693", "SAO BARTOLOMEU", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/pais.csv", true, "high", null]
+["699", "SÃO MARTINHO, ILHA DE (PARTE HOLANDESA)", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/pais.csv", true, "high", null]
+["737", "SERVIA", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/pais.csv", true, "high", null]
+["755", "SVALBARD E JAN MAYEN", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/pais.csv", true, "high", null]
+["994", "A DESIGNAR", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/pais.csv", true, "high", "Placeholder administrativo (\"a designar\"), não um país real."]
+
+qualificacoes_socios_enriched (2 rows)
+codigo (character varying), descricao (text), source_kind (text), source_url (text), is_supplemental (boolean), confidence (text), notes (text)
+["05", "Administrador", "receita_monthly", null, false, "high", null]
+["36", "Gerente-Delegado", "receita_ods", "https://www.gov.br/receitafederal/pt-br/assuntos/orientacao-tributaria/cadastros/cnpj/tabela-de-qualificacao-do-socio-representante.ods", true, "high", "Código legado (COLETADO ATUALMENTE=\"Não\" na tabela ODS oficial da Receita); ausente das CSVs de coleta atuais do SERPRO. Corroborado pela norma idArquivoBinario=18132."]

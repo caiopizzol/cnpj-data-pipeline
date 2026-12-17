@@ -15,14 +15,6 @@ class TestRecipeDataQualityFlags:
 
     RECIPE_PATH = RECIPES_DIR / "data_quality_flags.sql"
 
-    def test_recipe_executes(self, test_db: Database) -> None:
-        """The recipe SQL should parse and execute without errors. The enriched
-        flags depend on the enriched lookups, so apply those first."""
-
-        with test_db.connect().cursor() as cur:
-            cur.execute("SELECT 1 FROM information_schema.tables WHERE table_name = 'data_quality_flags'")
-            assert cur.fetchone() is not None, "data_quality_flags table not created"
-
     def test_row_count_matches_empresa_estabelecimento_join(self, test_db: Database) -> None:
         """The recipe joins estabelecimentos with empresas, so the output row
         count must match that base join. Reference-table checks happen through

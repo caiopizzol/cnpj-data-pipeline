@@ -1,0 +1,6 @@
+municipios
+MUNICCSV.csv (latin1)
+7107;São Paulo
+strings
+codigo (String) = ["7107"]
+descricao (String) = ["São Paulo"]

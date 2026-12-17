@@ -1,9 +1,9 @@
 """Tests for processor module."""
 
-import hashlib
 import os
 import tempfile
 import uuid
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -20,6 +20,7 @@ from processor import (
     transform,
     validate,
 )
+from tests.expect import Expect, csv_text, frame_text
 
 
 class TestGetFileType:
@@ -178,7 +179,7 @@ class TestTransform:
 
         assert result.equals(df)
 
-    def test_transform_mixed_date_values(self) -> None:
+    def test_transform_mixed_date_values(self, expect: Expect) -> None:
         """Test transform with mixed valid and invalid date values."""
         df = pl.DataFrame(
             {
@@ -190,12 +191,7 @@ class TestTransform:
 
         result = transform(df, "SIMPLESCSV")
 
-        expected_opcao = [None, "20230101", None, None]
-        expected_exclusao = ["20240101", None, "20230615", None]
-
-        for i in range(len(expected_opcao)):
-            assert result["data_opcao_pelo_simples"][i] == expected_opcao[i]
-            assert result["data_exclusao_do_simples"][i] == expected_exclusao[i]
+        expect("csv/mixed-dates", "Input\n" + frame_text(df) + "Output\n" + frame_text(result))
 
     def test_transform_capital_social(self) -> None:
         """Test that capital social is converted from Brazilian to standard decimal."""
@@ -250,7 +246,7 @@ class TestTransform:
 
         assert result["cnpj_cpf_do_socio"][0] == "00000000000000"
 
-    def test_transform_cep_pads_seven_digit_numeric(self) -> None:
+    def test_transform_cep_pads_seven_digit_numeric(self, expect: Expect) -> None:
         """7-digit all-numeric CEPs get the missing leading zero restored.
         Junk values must be left untouched so the report keeps surfacing them."""
         df = pl.DataFrame(
@@ -270,15 +266,9 @@ class TestTransform:
 
         result = transform(df, "ESTABELE")
 
-        assert result["cep"][0] == "01005010"
-        assert result["cep"][1] == "01005010"
-        assert result["cep"][2] == "13045000"
-        assert result["cep"][3] == "0"
-        assert result["cep"][4] == "       0"
-        assert result["cep"][5] == "0000ABCD"
-        assert result["cep"][6] is None
+        expect("csv/postal-codes", "Input\n" + frame_text(df) + "Output\n" + frame_text(result))
 
-    def test_transform_regime_tributario_normalizes_cnpj_and_scp(self) -> None:
+    def test_transform_regime_tributario_normalizes_cnpj_and_scp(self, expect: Expect) -> None:
         """ECF cnpj masks are stripped, cnpj_basico is sliced, and short numeric SCPs are zero-padded."""
         df = pl.DataFrame(
             {
@@ -307,35 +297,7 @@ class TestTransform:
 
         result = transform(df, "REGIMETRIBUTARIOCSV")
 
-        assert result.columns == [
-            "ano",
-            "cnpj",
-            "cnpj_basico",
-            "cnpj_da_scp",
-            "forma_de_tributacao",
-            "quantidade_de_escrituracoes",
-        ]
-        assert result["ano"].to_list() == ["2024", "2023", "2022", "2021"]
-        assert result["cnpj"].to_list() == [
-            "00000049000144",
-            "12ABC678000199",
-            "00394460005887",
-            "11222333000181",
-        ]
-        assert result["cnpj_basico"].to_list() == ["00000049", "12ABC678", "00394460", "11222333"]
-        assert result["cnpj_da_scp"].to_list() == [
-            "0",
-            "0",
-            "03477793000122",
-            "00394460005887",
-        ]
-        assert result["forma_de_tributacao"].to_list() == [
-            "LUCRO REAL",
-            "LUCRO PRESUMIDO",
-            "LUCRO ARBITRADO",
-            "ISENTO DO IRPJ",
-        ]
-        assert result["quantidade_de_escrituracoes"].to_list() == ["1", "2", "1", "1"]
+        expect("csv/identifiers", "Input\n" + frame_text(df) + "Output\n" + frame_text(result))
 
     def test_transform_regime_tributario_derives_basico_from_cnpj_alone(self) -> None:
         df = pl.DataFrame({"cnpj": ["12.abc.678/0001-99"]})
@@ -453,15 +415,12 @@ class TestSocioId:
         assert isinstance(ids[0], str)
         uuid.UUID(ids[0])
 
-    @pytest.mark.parametrize(
-        "name", ["", "alice", "ação café", "𐐨", "long" * 10_000], ids=["empty", "ascii", "accents", "unicode", "long"]
-    )
-    def test_preserves_existing_uuid_values(self, name: str) -> None:
-        df = self._make_df([("12345678", "2", name, "***123456**", "20200101")])
-        payload = "\x1f".join(["12345678", "2", "***123456**", name, "20200101"])
-        expected = str(uuid.UUID(bytes=hashlib.blake2b(payload.encode("utf-8"), digest_size=16).digest()))
-
-        assert transform(df, "SOCIOCSV")["socio_id"][0] == expected
+    def test_preserves_existing_uuid_values(self, expect: Expect) -> None:
+        names = ["", "alice", "ação café", "𐐨", "long" * 10_000]
+        df = self._make_df([("12345678", "2", name, "***123456**", "20200101") for name in names])
+        ids = transform(df, "SOCIOCSV").select("socio_id")
+        inputs = df.with_columns(pl.Series("nome_socio", [*names[:-1], "long × 10000"]))
+        expect("csv/partner-ids", frame_text(inputs) + "Output\n" + frame_text(ids))
 
 
 class TestValidate:
@@ -698,7 +657,7 @@ class TestProcessFile:
     """Test process_file function for batch processing."""
 
     @pytest.mark.parametrize("typed", [False, True])
-    def test_preserves_company_name_accents(self, tmp_path: Path, typed: bool) -> None:
+    def test_preserves_company_name_accents(self, tmp_path: Path, typed: bool, expect: Expect) -> None:
         source = tmp_path / "EMPRECSV.csv"
         source.write_text(
             '"12345678";"AÇÚCAR COMÉRCIO LTDA";"2062";"49";"100,00";"01";""\n',
@@ -708,9 +667,10 @@ class TestProcessFile:
         results = list(process_file(source, typed=typed))
 
         assert len(results) == 1
-        df, table_name, _columns = results[0]
-        assert table_name == "empresas"
-        assert df["razao_social"].to_list() == ["AÇÚCAR COMÉRCIO LTDA"]
+        df, table_name, columns = results[0]
+        assert df.columns == columns
+        mode = "typed" if typed else "strings"
+        expect(f"csv/accents-{mode}", table_name + "\n" + csv_text(source, df, typed, encoding="latin1"))
 
     def test_skips_unknown_file_type(self, tmp_path: Path) -> None:
         """Test that unknown file types are skipped with no output."""
@@ -730,19 +690,26 @@ class TestProcessFile:
 
         assert results == []
 
-    def test_processes_valid_csv_in_batches(self, tmp_path: Path) -> None:
-        """Test that valid CSV is processed and yields correct data."""
-        cnae_file = tmp_path / "CNAECSV.csv"
-        content = "0111301;Cultivo de arroz\n0111302;Cultivo de milho\n0111303;Cultivo de trigo"
-        cnae_file.write_text(content, encoding="ISO-8859-1")
-
-        results = list(process_file(cnae_file, batch_size=100))
-
-        assert len(results) == 1
-        df, table_name, _columns = results[0]
-        assert table_name == "cnaes"
-        assert len(df) == 3
-        assert _columns == ["codigo", "descricao"]
+    @pytest.mark.parametrize(
+        "kind,content",
+        [
+            ("CNAECSV", "0111301;Cultivo de arroz\n0111302;Cultivo de milho\n0111303;Cultivo de trigo"),
+            ("MOTICSV", "00;Sem motivo"),
+            ("MUNICCSV", "7107;São Paulo"),
+            ("NATJUCSV", "2062;Sociedade Empresária Limitada"),
+            ("PAISCSV", "076;Brasil"),
+            ("QUALSCSV", "05;Administrador"),
+        ],
+    )
+    def test_reference_csv(self, tmp_path: Path, kind: str, content: str, expect: Expect) -> None:
+        source = tmp_path / f"{kind}.csv"
+        source.write_text(content, encoding="latin1")
+        [(frame, table, columns)] = process_file(source, batch_size=100)
+        assert frame.columns == columns
+        expect(f"csv/{kind.lower()}", table + "\n" + csv_text(source, frame, False))
+        [(typed, typed_table, typed_columns)] = process_file(source, typed=True)
+        assert (typed_table, typed_columns) == (table, columns)
+        assert typed.equals(frame) and typed.schema == frame.schema
 
     def test_processes_simples_file(self, tmp_path: Path) -> None:
         """Test that SIMPLES files are processed correctly."""
@@ -783,12 +750,15 @@ class TestProcessFile:
         assert len(results) >= 1
 
     @pytest.mark.parametrize("typed", [False, True])
-    def test_processes_ecf_csv_with_header_and_keeps_source_file(self, tmp_path: Path, typed: bool) -> None:
+    def test_processes_ecf_csv_with_header_and_keeps_source_file(
+        self, tmp_path: Path, typed: bool, expect: Expect
+    ) -> None:
         """ECF CSVs are UTF-8 comma-delimited with a header row and must not be deleted after reading."""
         ecf_file = tmp_path / "Lucro Presumido 2024.csv"
         ecf_file.write_text(
             "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n"
             "2024,00.000.049/0001-44,0,LUCRO PRESUMIDO,1\n"
+            "2024,00.394.460/0058-87,0,LUCRO PRESUMIDO,1\n"
             "2024,00.394.460/0058-87,3477793000122,LUCRO PRESUMIDO,2\n",
             encoding="utf-8",
         )
@@ -798,29 +768,9 @@ class TestProcessFile:
         assert ecf_file.exists()
         assert len(results) == 1
         df, table_name, columns = results[0]
-        assert table_name == "regimes_tributarios"
-        assert columns == [
-            "ano",
-            "cnpj",
-            "cnpj_basico",
-            "cnpj_da_scp",
-            "forma_de_tributacao",
-            "quantidade_de_escrituracoes",
-        ]
         assert df.columns == columns
-        assert df["cnpj"].to_list() == ["00000049000144", "00394460005887"]
-        assert df["cnpj_basico"].to_list() == ["00000049", "00394460"]
-        assert df["cnpj_da_scp"].to_list() == ["0", "03477793000122"]
-        if typed:
-            assert df["ano"].dtype == pl.Int32
-            assert df["quantidade_de_escrituracoes"].dtype == pl.Int32
-            assert df["ano"].to_list() == [2024, 2024]
-            assert df["quantidade_de_escrituracoes"].to_list() == [1, 2]
-        else:
-            assert df["ano"].dtype == pl.Utf8
-            assert df["quantidade_de_escrituracoes"].dtype == pl.Utf8
-            assert df["ano"].to_list() == ["2024", "2024"]
-            assert df["quantidade_de_escrituracoes"].to_list() == ["1", "2"]
+        mode = "typed" if typed else "strings"
+        expect(f"csv/ecf-{mode}", table_name + "\n" + csv_text(ecf_file, df, typed, encoding="utf-8"))
 
     def test_handles_header_only_ecf_csv(self, tmp_path: Path) -> None:
         """An ECF CSV containing only the header row yields no batches."""
@@ -846,7 +796,7 @@ class TestProcessFile:
         assert ecf_file.exists()
 
     @pytest.mark.parametrize("typed", [False, True])
-    def test_processes_detailed_pipe_imunes_e_isentas_csv(self, tmp_path: Path, typed: bool) -> None:
+    def test_processes_detailed_pipe_imunes_e_isentas_csv(self, tmp_path: Path, typed: bool, expect: Expect) -> None:
         """12-column pipe-delimited Imunes e Isentas files map to regimes_tributarios and count filings."""
         ecf_file = tmp_path / "imunes-e-isentas-2019-2020.csv"
         ecf_file.write_text(
@@ -865,28 +815,11 @@ class TestProcessFile:
 
         assert ecf_file.exists()
         assert len(results) == 2
-        assert all(table == "regimes_tributarios" for _, table, _ in results)
         df = pl.concat([batch for batch, _, _ in results])
-        assert df.columns == [
-            "ano",
-            "cnpj",
-            "cnpj_basico",
-            "cnpj_da_scp",
-            "forma_de_tributacao",
-            "quantidade_de_escrituracoes",
-        ]
-        assert df["cnpj"].to_list() == ["20314256000180", "33468736000148"]
-        assert df["cnpj_basico"].to_list() == ["20314256", "33468736"]
-        assert df["cnpj_da_scp"].to_list() == ["0", "03477793000122"]
-        assert df["forma_de_tributacao"].to_list() == ["IMUNE DE IRPJ", "ISENTO DO IRPJ"]
-        if typed:
-            assert df["ano"].to_list() == [2020, 2019]
-            assert df["quantidade_de_escrituracoes"].to_list() == [2, 1]
-            assert df["ano"].dtype == pl.Int32
-            assert df["quantidade_de_escrituracoes"].dtype == pl.Int32
-        else:
-            assert df["ano"].to_list() == ["2020", "2019"]
-            assert df["quantidade_de_escrituracoes"].to_list() == ["2", "1"]
+        table_name = results[0][1]
+        assert all(table == table_name and columns == df.columns for _, table, columns in results)
+        mode = "typed" if typed else "strings"
+        expect(f"csv/detailed-{mode}", table_name + "\n" + csv_text(ecf_file, df, typed, encoding="utf-8"))
 
     def test_handles_header_only_detailed_pipe_ecf_csv(self, tmp_path: Path) -> None:
         ecf_file = tmp_path / "imunes-e-isentas-2025.csv"
@@ -1137,12 +1070,11 @@ def test_rejects_later_structural_errors_before_yielding(tmp_path: Path, invalid
     assert reason in str(exc.value)
 
 
-def test_quoted_delimiters_multiline_names_and_trailing_empty_fields(tmp_path: Path) -> None:
+def test_quoted_delimiters_multiline_names_and_trailing_empty_fields(tmp_path: Path, expect: Expect) -> None:
     path = tmp_path / "0.EMPRECSV.csv"
     path.write_text('00000001;"Açúcar; ""Brasil""\nLtda";2062;49;10,00;03;\n', encoding="iso-8859-1")
-    frame, _, _ = next(process_file(path))
-    assert frame["razao_social"].to_list() == ['Açúcar; "Brasil"\nLtda']
-    assert frame["ente_federativo_responsavel"].to_list() == [None]
+    [(frame, table, _)] = process_file(path, as_of=date(2024, 2, 29))
+    expect("csv/multiline", table + "\n" + csv_text(path, frame, False))
 
 
 @pytest.mark.parametrize("detailed", [False, True])

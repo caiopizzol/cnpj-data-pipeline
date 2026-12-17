@@ -1,0 +1,6 @@
+qualificacoes_socios
+QUALSCSV.csv (latin1)
+05;Administrador
+strings
+codigo (String) = ["05"]
+descricao (String) = ["Administrador"]
