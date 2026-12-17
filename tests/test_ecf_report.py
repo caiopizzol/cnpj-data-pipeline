@@ -103,22 +103,22 @@ def test_report_waits_for_commit_and_counts_each_zip_member(report: Path, fail_c
             assert error.value.code == 1
             assert attempted
             assert list(report.parent.iterdir()) == [tmp]
-            return
-        main(cfg)
-    assert attempted
-    digest = hashlib.sha256((tmp / f"root.{NAME}").read_bytes()).hexdigest()
-    members = {
-        "imunes-e-isentas-2020.csv": {"years": {"2023": 2, "2024": 1}, "staged_rows": 2},
-        "Imunes e Isentas.csv": {"years": {"2024": 1}, "staged_rows": 1},
-    }
-    assert json.loads(report.read_text()) == {
-        "version": 1,
-        "release": ecf_tracking_directory([ENTRY]),
-        "status": "loaded",
-        "archives": {NAME: {"sha256": digest, "members": members}},
-        "rows": 3,
-        "filings": 6,
-    }
+        else:
+            main(cfg)
+            assert attempted
+            digest = hashlib.sha256((tmp / f"root.{NAME}").read_bytes()).hexdigest()
+            members = {
+                "imunes-e-isentas-2020.csv": {"years": {"2023": 2, "2024": 1}, "staged_rows": 2},
+                "Imunes e Isentas.csv": {"years": {"2024": 1}, "staged_rows": 1},
+            }
+            assert json.loads(report.read_text()) == {
+                "version": 1,
+                "release": ecf_tracking_directory([ENTRY]),
+                "status": "loaded",
+                "archives": {NAME: {"sha256": digest, "members": members}},
+                "rows": 3,
+                "filings": 6,
+            }
 
 
 @pytest.mark.parametrize("duplicate", ["listing", "member"])
