@@ -30,7 +30,7 @@ just run
 
 Escolha `just run --month 2024-11` para carregar uma competência específica. Agende `just run --ecf` separadamente para os regimes tributários. Para execuções simultâneas, use pastas `TEMP_DIR` distintas.
 
-Para exportar sem banco, use `OUTPUT_FORMAT=parquet just run`. Escolha outra pasta com `PARQUET_OUTPUT_DIR` ao mudar de mês ou alternar `PARQUET_TYPED_OUTPUT`.
+Para exportar sem banco, use `OUTPUT_FORMAT=parquet just run`. Para exportações simultâneas, use também pastas `PARQUET_OUTPUT_DIR` distintas. Troque a pasta de saída ao mudar de mês ou alternar `PARQUET_TYPED_OUTPUT`.
 
 Para usar a imagem publicada sem clonar o projeto
 
