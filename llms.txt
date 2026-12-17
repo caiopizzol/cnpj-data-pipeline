@@ -31,6 +31,8 @@ just check
 
 Use uv and just as the primary flow. Do not replace them with a pip requirements flow or make commands.
 
+Use `--source-dir /private/sources` with monthly or ECF loads to retain original ZIPs and logical CSV record locators. Use a dedicated private directory (0700) outside temporary and published files. Apply a retention policy. See docs/post-processing.md for recovery and storage estimates.
+
 ## Docker and Parquet
 
 Docker image:

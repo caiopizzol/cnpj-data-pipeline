@@ -160,6 +160,8 @@ class Downloader:
         self.auth = (share_token if share_token is not None else config.share_token, "")
         self.force_download = force_download
         self.archive_sha256: dict[str, str] | None = None
+        self.retain_archive: Callable[[str, Path], str] | None = None
+        self.retained_members: dict[tuple[str, Path], str] | None = None
         self._reported_members: set[str] = set()
         self._member_lock = Lock()
         self._remote_versions: dict[tuple[str, str], str] = {}
@@ -346,8 +348,11 @@ class Downloader:
         extracted_files: list[Path] = []
         try:
             if self.archive_sha256 is not None:
-                with zip_path.open("rb") as source:
-                    self.archive_sha256[filename] = hashlib.file_digest(source, "sha256").hexdigest()
+                if self.retain_archive:
+                    self.archive_sha256[filename] = self.retain_archive(filename, zip_path)
+                else:
+                    with zip_path.open("rb") as source:
+                        self.archive_sha256[filename] = hashlib.file_digest(source, "sha256").hexdigest()
             with zipfile.ZipFile(zip_path, "r") as zip_ref:
                 for info in zip_ref.infolist():
                     if info.is_dir():
@@ -366,6 +371,8 @@ class Downloader:
                                 kind = "ECF CSV" if is_ecf else "monthly CSV"
                                 raise ValueError(f"Duplicate {kind} name in {filename}: {member_path.name}")
                             self._reported_members.add(member_path.name)
+                            if self.retained_members is not None:
+                                self.retained_members[filename, self.temp_path / member_path] = member
                     if is_ecf != is_ecf_member:
                         continue
                     if archive_type and member_type and member_type != archive_type:

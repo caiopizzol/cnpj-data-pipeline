@@ -14,6 +14,7 @@ def test_pipeline_dependencies_are_one_way() -> None:
         "downloader": {"config", "file_types"},
         "database": set(),
         "monthly_keys": set(),
+        "source_store": set(),
         "parquet_writer": set(),
         "file_types": set(),
         "config": set(),

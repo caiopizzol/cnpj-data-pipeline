@@ -23,9 +23,10 @@ import sys
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
-from contextlib import ExitStack, closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import date
+from functools import partial
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
@@ -39,6 +40,7 @@ from file_types import ECF_ZIP_PREFIXES, FILE_MAPPINGS, get_zip_file_type
 from file_types import get_file_priority as get_file_priority
 from file_types import group_files_by_dependency as group_files_by_dependency
 from processor import process_file
+from source_store import SourceStore, private_directory
 
 if TYPE_CHECKING:
     import polars as pl
@@ -84,6 +86,7 @@ class Arguments(argparse.Namespace):
     ecf: bool
     ecf_report: Path | None
     monthly_report: Path | None
+    source_dir: Path | None
 
 
 def parse_args() -> Arguments:
@@ -119,6 +122,12 @@ def parse_args() -> Arguments:
         metavar="PATH",
         help="Audit this monthly run including cross-file duplicates (uses temporary disk space)",
     )
+    parser.add_argument(
+        "--source-dir",
+        type=Path,
+        metavar="PATH",
+        help="Retain original ZIPs and logical record locators in a private directory (0700)",
+    )
     return parser.parse_args(namespace=Arguments())
 
 
@@ -139,40 +148,60 @@ class SourceArchive:
         return (self.first, *self.remaining)
 
 
-class MonthlyRun:
+class InputRun:
     """Collect source evidence only for files actually processed by this invocation."""
 
-    def __init__(self, month: str, keys: "MonthlyKeys | None") -> None:
-        first = date.fromisoformat(month + "-01")
-        self.cutoff = first.replace(day=calendar.monthrange(first.year, first.month)[1])
+    def __init__(self, month: str | None, keys: "MonthlyKeys | None", sources: SourceStore | None = None) -> None:
+        self.cutoff = None
+        if month:
+            first = date.fromisoformat(month + "-01")
+            self.cutoff = first.replace(day=calendar.monthrange(first.year, first.month)[1])
+        self.sources = sources
         self.keys = keys
         self.members: dict[str, dict[str, object]] = {}
         self.lock = Lock()
 
     def batches(
-        self, archive: str, path: Path, cfg: PostgresOutput | ParquetOutput
+        self, archive: str, path: Path, cfg: PostgresOutput | ParquetOutput, ecf_years: Counter[str] | None = None
     ) -> Generator[tuple["pl.DataFrame", str, list[str]], None, None]:
-        changes: Counter[str] | None = Counter() if self.keys else None
+        changes: Counter[str] | None = Counter() if self.keys and self.cutoff else None
+        member = self.sources.member_name(archive, path) if self.sources else path.name
+        filing_keys = (
+            partial(self.keys.observe, "regimes_tributarios", archive=archive, member=member)
+            if self.keys and self.cutoff is None
+            else None
+        )
         count = 0
         typed = isinstance(cfg, ParquetOutput) and cfg.parquet_typed_output
-        for batch, table, columns in process_file(
-            path, cfg.batch_size, typed=typed, as_of=self.cutoff, changes=changes
-        ):
-            if self.keys:
-                self.keys.observe(table, batch)
-                count += len(batch)
-            yield batch, table, columns
-        if self.keys:
+        with self.sources.member(archive, path) if self.sources else nullcontext(None) as trace:
+            for batch, table, columns in process_file(
+                path,
+                cfg.batch_size,
+                typed=typed,
+                as_of=self.cutoff,
+                changes=changes,
+                trace=trace,
+                ecf_years=ecf_years,
+                filing_keys=filing_keys,
+            ):
+                if self.keys and self.cutoff:
+                    self.keys.observe(table, batch, count + 1, archive=archive, member=member)
+                    count += len(batch)
+                yield batch, table, columns
+        if self.keys and self.cutoff:
             with self.lock:
                 members = self.members.setdefault(archive, {})
                 members[path.name] = {"rows": count, "changes": changes}
 
-    def finish(self, report: dict[str, object], hashes: dict[str, str], files: list[str]) -> None:
+    def finish(self, report: dict[str, object] | None, hashes: dict[str, str], files: list[str]) -> None:
+        counts = self.keys.summary() if self.keys else {}
+        if report is None:
+            return
         report.update(
             status="loaded" if self.members else "unchanged",
             archives={name: {"sha256": hashes[name], "members": members} for name, members in self.members.items()},
             skipped=sorted(name for name in files if name not in self.members and get_zip_file_type(name) is not None),
-            keys=self.keys.summary() if self.keys else {},
+            keys=counts,
         )
 
 
@@ -184,7 +213,7 @@ def pg_worker(
     pre_truncated: set[str] | None = None,
     tracking_directory: str | None = None,
     replace_from: "Database | None" = None,
-    monthly: MonthlyRun | None = None,
+    monthly: InputRun | None = None,
 ) -> None:
     """Worker: download, process, and load one file to PostgreSQL."""
     from database import Database
@@ -209,7 +238,7 @@ def parquet_worker(
     downloader: Downloader,
     parquet: "ParquetWriter",
     cfg: ParquetOutput,
-    monthly: MonthlyRun | None = None,
+    monthly: InputRun | None = None,
 ) -> None:
     """Worker: download, process, and write one file to Parquet."""
     try:
@@ -224,7 +253,7 @@ def write_parquet_archive(
     paths: Iterable[Path],
     parquet: "ParquetWriter",
     cfg: ParquetOutput,
-    monthly: MonthlyRun | None = None,
+    monthly: InputRun | None = None,
 ) -> None:
     count = 0
     for csv_path in paths:
@@ -244,10 +273,10 @@ def load_postgres_archive(
     db: "Database",
     cfg: PostgresOutput,
     progress: Callable[[int], None] | None = None,
-    monthly: MonthlyRun | None = None,
+    monthly: InputRun | None = None,
 ) -> None:
     for path in archive.paths:
-        load_postgres_csv(path, db, cfg, archive.filename, monthly or MonthlyRun(directory, None), progress)
+        load_postgres_csv(path, db, cfg, archive.filename, monthly or InputRun(directory, None), progress)
     db.mark_processed(directory, archive.filename)
     if not cfg.keep_files:
         for path in archive.paths:
@@ -259,7 +288,7 @@ def load_postgres_csv(
     db: "Database",
     cfg: PostgresOutput,
     filename: str,
-    monthly: MonthlyRun,
+    monthly: InputRun,
     progress: Callable[[int], None] | None = None,
 ) -> None:
     rows = 0
@@ -277,7 +306,7 @@ def load_postgres_csv(
 
 
 def write_parquet_csv(
-    csv_path: Path, parquet: "ParquetWriter", cfg: ParquetOutput, filename: str, monthly: MonthlyRun | None
+    csv_path: Path, parquet: "ParquetWriter", cfg: ParquetOutput, filename: str, monthly: InputRun | None
 ) -> None:
     rows = 0
     batches = (
@@ -328,7 +357,7 @@ def run_parquet(
     parquet: "ParquetWriter",
     config: ParquetOutput,
     *,
-    monthly: MonthlyRun | None = None,
+    monthly: InputRun | None = None,
     is_ecf: bool = False,
     force: bool = False,
 ) -> None:
@@ -444,6 +473,7 @@ def run_ecf_postgres(
     downloader: Downloader,
     db: "Database",
     config: PostgresOutput,
+    inputs: InputRun,
     report: dict[str, object] | None = None,
 ) -> None:
     hashes: dict[str, str] = {}
@@ -456,7 +486,7 @@ def run_ecf_postgres(
         for path in archive.paths:
             years: Counter[str] | None = Counter() if report is not None else None
             rows = 0
-            for batch, _, columns in process_file(path, config.batch_size, ecf_years=years):
+            for batch, _, columns in inputs.batches(archive.filename, path, config, years):
                 with copy_lock:
                     db.stage_ecf_batch(batch, columns)
                 rows += len(batch)
@@ -486,6 +516,8 @@ def run_ecf_postgres(
                 evidence[name] = {"sha256": hashes[name], "members": members}
         if sorted(staged.values()) != sorted(files):
             raise ValueError("Incomplete ECF download")
+        if inputs.keys:
+            inputs.keys.summary()
     if report is not None:
         report.update(status="loaded", release=directory, archives=evidence, **totals)
 
@@ -522,7 +554,7 @@ def run_postgres(
     db: "Database",
     config: PostgresOutput,
     tracking_directory: str | None = None,
-    monthly: MonthlyRun | None = None,
+    monthly: InputRun | None = None,
 ) -> None:
     state_directory = directory if tracking_directory is None else tracking_directory
     file_groups = group_files_by_dependency(pending_files)
@@ -640,6 +672,18 @@ def main(cfg: Config | None = None) -> None:
         logger.error("--monthly-report requires a monthly load")
         sys.exit(1)
 
+    source_dir = args.source_dir if isinstance(args.source_dir, Path) else None
+    if source_dir is not None:
+        if args.list:
+            logger.error("--source-dir requires an ingestion run")
+            sys.exit(1)
+        destination = Path(config.parquet_output_dir) if config.output_format == "parquet" else None
+        try:
+            private_directory(source_dir, Path(config.temp_dir), destination, report_path or monthly_path)
+        except (OSError, ValueError) as exc:
+            logger.error("%s", exc)
+            sys.exit(1)
+
     if args.list:
         if is_ecf:
             available_ecf = sorted(
@@ -683,7 +727,6 @@ def main(cfg: Config | None = None) -> None:
             db = Database(output.database_url, retry_attempts=output.retry_attempts)
             db.ensure_schema(include_ecf=is_ecf)
 
-        monthly = None
         hashes: dict[str, str] = {}
         try:
             if is_ecf:
@@ -711,24 +754,36 @@ def main(cfg: Config | None = None) -> None:
                     if get_zip_file_type(name) != ECF_FILE_TYPE
                 ]
                 unsupported = [name for name in all_files if get_zip_file_type(name) is None]
-                keys = None
-                if report is not None:
-                    from monthly_keys import MonthlyKeys
-                    from parquet_writer import read_pipeline_version
+            sources = None
+            if source_dir is not None or report is not None:
+                from parquet_writer import read_pipeline_version
 
-                    if len(set(all_files)) != len(all_files):
-                        raise ValueError("Duplicate archive in monthly listing")
-                    downloader.archive_sha256 = hashes
-                    keys = stack.enter_context(MonthlyKeys())
+                if len(set(all_files)) != len(all_files):
+                    raise ValueError(f"Duplicate archive in {'ECF' if is_ecf else 'monthly'} listing")
+                downloader.archive_sha256 = hashes
+                version = read_pipeline_version()
+                if source_dir:
+                    sources = stack.enter_context(
+                        SourceStore(source_dir, downloader.temp_path, tracking_directory, config.output_format, version)
+                    )
+                    downloader.retain_archive = sources.retain
+                    downloader.retained_members = sources.members
+                if not is_ecf and report is not None:
                     report.update(
                         month=remote_directory,
                         output=config.output_format,
-                        pipeline=read_pipeline_version(),
+                        pipeline=version,
                         unsupported=sorted(unsupported),
                     )
-                monthly = MonthlyRun(remote_directory, keys)
-                if report is not None:
-                    report["as_of"] = monthly.cutoff.isoformat()
+            keys = None
+            if sources or monthly_path:
+                from monthly_keys import MonthlyKeys
+
+                emit = stack.enter_context(sources.duplicates()) if sources else None
+                keys = stack.enter_context(MonthlyKeys(emit, ecf=is_ecf))
+            inputs = InputRun(None if is_ecf else remote_directory, keys, sources)
+            if report is not None and inputs.cutoff:
+                report["as_of"] = inputs.cutoff.isoformat()
 
             if unsupported:
                 logger.warning("Skipping unsupported source files: %s", ", ".join(unsupported))
@@ -740,15 +795,13 @@ def main(cfg: Config | None = None) -> None:
                 ]
                 if missing:
                     raise ValueError(f"Incomplete ECF listing, missing archives: {', '.join(missing)}")
-                if report is not None and len(all_files) != len(set(all_files)):
-                    raise ValueError("Duplicate archive in ECF listing")
                 if db and isinstance(output, PostgresOutput):
                     if not is_force and db.get_processed_files(tracking_directory) == set(all_files):
                         if report is not None:
                             report.update(status="unchanged", release=tracking_directory)
                         logger.info("All files already processed!")
                         return
-                    run_ecf_postgres(all_files, tracking_directory, downloader, db, output, report)
+                    run_ecf_postgres(all_files, tracking_directory, downloader, db, output, inputs, report)
                     logger.info("Done!")
                     return
 
@@ -774,8 +827,7 @@ def main(cfg: Config | None = None) -> None:
                 pending_files = list(all_files)
 
             if not pending_files and parquet is None:
-                if monthly and report is not None:
-                    monthly.finish(report, hashes, all_files)
+                inputs.finish(report, hashes, all_files)
                 logger.info("All files already processed!")
                 return
 
@@ -791,7 +843,7 @@ def main(cfg: Config | None = None) -> None:
                     parquet,
                     output,
                     is_ecf=is_ecf,
-                    monthly=monthly,
+                    monthly=inputs,
                     force=is_force,
                 )
                 parquet.close()
@@ -809,13 +861,12 @@ def main(cfg: Config | None = None) -> None:
                     db,
                     output,
                     tracking_directory=tracking_directory,
-                    monthly=monthly,
+                    monthly=inputs,
                 )
             else:
                 raise RuntimeError("No output selected")
 
-            if monthly and report is not None:
-                monthly.finish(report, hashes, all_files)
+            inputs.finish(report, hashes, all_files)
             logger.info("Done!")
 
         except Exception as e:

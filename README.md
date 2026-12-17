@@ -229,7 +229,7 @@ SELECT COUNT(*) FROM 'parquet/estabelecimentos.parquet' WHERE uf = 'SP';
 
 > Documentação completa: [docs/data-schema.md](docs/data-schema.md)
 >
-> Sobre normalização e tabelas derivadas: [docs/post-processing.md](docs/post-processing.md) · [docs/data-audit.md](docs/data-audit.md)
+> Para guardar ZIPs e rastrear alterações, use `--source-dir /privado/fontes` (0700). Consulte o [guia de retenção](docs/post-processing.md#recuperar-os-valores-originais) e os documentos de normalização e receitas. [docs/post-processing.md](docs/post-processing.md) · [docs/data-audit.md](docs/data-audit.md)
 
 ```
 EMPRESAS (1) ─── (N) ESTABELECIMENTOS
