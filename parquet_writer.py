@@ -27,6 +27,8 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import StrEnum
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as distribution_version
 from pathlib import Path
 from typing import TypedDict
 
@@ -44,15 +46,16 @@ ARCHIVE_PREFIX = "cnpj.archive."
 
 
 def read_pipeline_version() -> str:
-    """Read the pipeline version from pyproject.toml. Returns 'unknown' if
-    the file can't be located (e.g. when running from a packaged binary
-    where pyproject.toml isn't shipped)."""
+    """Read source metadata or the installed distribution version for a wheel."""
     pyproject = Path(__file__).parent / "pyproject.toml"
     try:
         with open(pyproject, "rb") as f:
             data = tomllib.load(f)
     except FileNotFoundError:
-        return "unknown"
+        try:
+            return distribution_version("cnpj-data-pipeline")
+        except PackageNotFoundError:
+            return "unknown"
     match data:
         case {"project": {"version": str() as version}}:
             return version

@@ -3,14 +3,20 @@
 import os
 import subprocess
 import sys
+from importlib.metadata import version
 from pathlib import Path
 from threading import Event
+from typing import TypedDict
 
 import msgspec
 import polars as pl
 from polars.testing import assert_frame_equal
 
 from parquet_writer import Manifest
+
+
+class MonthlyReport(TypedDict):
+    pipeline: str
 
 
 def test_installed_cli_recovers_then_skips_complete_tables(
@@ -27,9 +33,9 @@ def test_installed_cli_recovers_then_skips_complete_tables(
     )
     subprocess.run(["uv", "pip", "install", "--python", venv / "bin/python", "--no-deps", wheel], check=True)
 
-    def run(output: Path, status: int = 0) -> None:
+    def run(output: Path, status: int = 0, *options: str) -> None:
         result = subprocess.run(
-            [venv / "bin/cnpj-pipeline", "--month", "2024-01"],
+            [venv / "bin/cnpj-pipeline", "--month", "2024-01", *options],
             cwd=tmp_path,
             env={
                 "PATH": os.environ["PATH"],
@@ -76,3 +82,8 @@ def test_installed_cli_recovers_then_skips_complete_tables(
     assert skipped["totals"] == manifest["totals"]
     for table in ("cnaes.parquet", "empresas.parquet"):
         assert_frame_equal(pl.read_parquet(clean / table), pl.read_parquet(retry / table))
+
+    report = tmp_path / "monthly.json"
+    run(tmp_path / "audited", 0, "--monthly-report", str(report))
+    observed = msgspec.json.decode(report.read_bytes(), type=MonthlyReport)
+    assert observed["pipeline"] == version("cnpj-data-pipeline")

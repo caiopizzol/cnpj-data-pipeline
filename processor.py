@@ -7,7 +7,7 @@ import os
 import tempfile
 from collections import Counter
 from collections.abc import Generator, Iterable, Iterator
-from datetime import datetime
+from datetime import date
 from pathlib import Path
 from typing import Literal, TextIO
 
@@ -158,7 +158,13 @@ def convert_encoding(file_path: Path, file_type: str | None = None) -> Path:
 
 
 def process_file(
-    file_path: Path, batch_size: int = 50000, typed: bool = False, *, ecf_years: Counter[str] | None = None
+    file_path: Path,
+    batch_size: int = 50000,
+    typed: bool = False,
+    *,
+    ecf_years: Counter[str] | None = None,
+    as_of: date | None = None,
+    changes: Counter[str] | None = None,
 ) -> Generator[tuple[pl.DataFrame, str, list[str]], None, None]:
     """Process a CSV file and yield batches as Polars DataFrames.
 
@@ -166,6 +172,8 @@ def process_file(
         file_path: CSV file to process.
         batch_size: Polars batch size for streaming reads.
         ecf_years: Optional counter of input records by year before ECF grouping.
+        as_of: Inclusive upper date bound for monthly records, except scheduled exclusions.
+        changes: Accumulate monthly field changes and validation warnings by field.rule.
         typed: When true, cast date/numeric columns to their Polars
             typed forms (Date, Float64, Int32). Postgres mode leaves
             this false because the destination column types coerce
@@ -215,10 +223,10 @@ def process_file(
             for df in batches:
                 if df.is_empty():
                     continue
-                df = transform(df, file_type)
-                df = validate(df, file_type)
+                df = transform(df, file_type, changes=changes)
+                df = validate(df, file_type, as_of=as_of, changes=changes)
                 if typed:
-                    df = apply_typed_casts(df, file_type)
+                    df = apply_typed_casts(df, file_type, changes=changes)
                 yield df, table_name, output_columns
     finally:
         if not has_header:
@@ -281,18 +289,28 @@ def _process_detailed_ecf_file(
         yield chunk, table_name, output_columns
 
 
-def transform(df: pl.DataFrame, file_type: str) -> pl.DataFrame:
+def _record(changes: Counter[str] | None, key: str, count: int) -> None:
+    if changes is not None and count > 0:
+        changes[key] += count
+
+
+def transform(df: pl.DataFrame, file_type: str, *, changes: Counter[str] | None = None) -> pl.DataFrame:
     """Apply transformations based on file type."""
+    original = df
 
     if file_type == "EMPRECSV" and "capital_social" in df.columns:
         df = df.with_columns(pl.col("capital_social").str.replace_all(r"\.", "").str.replace(",", "."))
         is_negative = pl.col("capital_social").str.starts_with("-")
         invalid_count = df.filter(is_negative).height
         if invalid_count > 0:
+            _record(changes, "capital_social.negative", invalid_count)
             logger.warning(f"capital_social: {invalid_count} negative values → null")
         df = df.with_columns(
             pl.when(is_negative).then(None).otherwise(pl.col("capital_social")).alias("capital_social")
         )
+        if changes is not None:
+            normalized = int((df["capital_social"] != original["capital_social"]).sum())
+            _record(changes, "capital_social.normalized", normalized)
 
     if file_type in DATE_COLUMNS:
         for col in DATE_COLUMNS[file_type]:
@@ -303,15 +321,22 @@ def transform(df: pl.DataFrame, file_type: str) -> pl.DataFrame:
                     .otherwise(pl.col(col))
                     .alias(col)
                 )
+                if changes is not None:
+                    _record(changes, f"{col}.placeholder", df[col].null_count() - original[col].null_count())
 
     if file_type == "ESTABELE" and "pais" in df.columns:
         df = df.with_columns(pl.col("pais").str.zfill(3))
+        if changes is not None:
+            _record(changes, "pais.padded", int((df["pais"] != original["pais"]).sum()))
 
     if file_type == "ESTABELE" and "cep" in df.columns:
         needs_pad = pl.col("cep").str.contains(r"^\d{7}$")
         df = df.with_columns(pl.when(needs_pad).then(pl.col("cep").str.zfill(8)).otherwise(pl.col("cep")).alias("cep"))
+        if changes is not None:
+            _record(changes, "cep.padded", int((df["cep"] != original["cep"]).sum()))
 
     if file_type == "SOCIOCSV" and "cnpj_cpf_do_socio" in df.columns:
+        _record(changes, "cnpj_cpf_do_socio.missing", df["cnpj_cpf_do_socio"].null_count())
         df = df.with_columns(pl.col("cnpj_cpf_do_socio").fill_null("00000000000000"))
 
     if file_type == "SOCIOCSV":
@@ -469,7 +494,9 @@ _FORMAT_RULES: dict[str, list[tuple[str, str, str]]] = {
 }
 
 
-def validate(df: pl.DataFrame, file_type: str) -> pl.DataFrame:
+def validate(
+    df: pl.DataFrame, file_type: str, *, as_of: date | None = None, changes: Counter[str] | None = None
+) -> pl.DataFrame:
     """Validate field formats. Log invalid counts, nullify clearly broken values."""
 
     for col, pattern, desc in _FORMAT_RULES.get(file_type, []):
@@ -478,37 +505,42 @@ def validate(df: pl.DataFrame, file_type: str) -> pl.DataFrame:
         invalid = pl.col(col).is_not_null() & ~pl.col(col).str.contains(pattern)
         count = df.filter(invalid).height
         if count > 0:
+            _record(changes, f"{col}.invalid_format", count)
             logger.warning(f"{col}: {count} invalid values (expected {desc})")
 
     if file_type == "ESTABELE" and "uf" in df.columns:
         invalid_uf = pl.col("uf").is_not_null() & ~pl.col("uf").is_in(list(_VALID_UFS))
         count = df.filter(invalid_uf).height
         if count > 0:
+            _record(changes, "uf.invalid_format", count)
             logger.warning(f"uf: {count} invalid values (not a valid UF code)")
 
     if file_type in DATE_COLUMNS:
-        today = datetime.now().strftime("%Y%m%d")
+        cutoff = (as_of or date.today()).strftime("%Y%m%d")
         for col in DATE_COLUMNS[file_type]:
             if col not in df.columns:
                 continue
             parsed = pl.col(col).str.to_date("%Y%m%d", strict=False)
-            unparseable = pl.col(col).is_not_null() & parsed.is_null()
+            canonical = pl.col(col).str.contains(r"^[0-9]{8}$")
+            unparseable = pl.col(col).is_not_null() & (~canonical | parsed.is_null())
             count = df.filter(unparseable).height
             if count > 0:
+                _record(changes, f"{col}.invalid_date", count)
                 logger.warning(f"{col}: {count} invalid dates → null (unparseable)")
                 df = df.with_columns(pl.when(unparseable).then(None).otherwise(pl.col(col)).alias(col))
 
-            too_late = pl.lit(False) if col in _FUTURE_DATE_COLS else pl.col(col) > today
+            too_late = pl.lit(False) if col in _FUTURE_DATE_COLS else pl.col(col) > cutoff
             out_of_range = pl.col(col).is_not_null() & (too_late | (pl.col(col) < "19000101"))
             count = df.filter(out_of_range).height
             if count > 0:
+                _record(changes, f"{col}.out_of_range", count)
                 logger.warning(f"{col}: {count} dates out of range → null (future or before 1900)")
                 df = df.with_columns(pl.when(out_of_range).then(None).otherwise(pl.col(col)).alias(col))
 
     return df
 
 
-def apply_typed_casts(df: pl.DataFrame, file_type: str) -> pl.DataFrame:
+def apply_typed_casts(df: pl.DataFrame, file_type: str, *, changes: Counter[str] | None = None) -> pl.DataFrame:
     """Cast string columns to their typed Polars forms.
 
     Postgres mode doesn't need this - COPY coerces strings via the column
@@ -526,6 +558,7 @@ def apply_typed_casts(df: pl.DataFrame, file_type: str) -> pl.DataFrame:
     Cast such columns directly to pl.Date so the on-disk Parquet schema
     stays stable across batches.
     """
+    original = df
     if file_type in DATE_COLUMNS:
         for col in DATE_COLUMNS[file_type]:
             if col not in df.columns:
@@ -535,10 +568,14 @@ def apply_typed_casts(df: pl.DataFrame, file_type: str) -> pl.DataFrame:
                 df = df.with_columns(pl.col(col).str.strptime(pl.Date, "%Y%m%d", strict=False).alias(col))
             elif col_dtype == pl.Null:
                 df = df.with_columns(pl.col(col).cast(pl.Date))
+            if changes is not None:
+                _record(changes, f"{col}.cast_loss", df[col].null_count() - original[col].null_count())
 
     for col, kind in NUMERIC_COLUMNS.get(file_type, {}).items():
         if col in df.columns:
             dtype = pl.Float64 if kind == "float" else pl.Int32
             df = df.with_columns(pl.col(col).cast(dtype, strict=False))
+            if changes is not None:
+                _record(changes, f"{col}.cast_loss", df[col].null_count() - original[col].null_count())
 
     return df
