@@ -70,4 +70,4 @@ Antes de propor uma receita nova:
 3. Mantém valores e códigos originais? Inclua descrições e sinais de qualidade em colunas separadas.
 4. Documenta dependências? O cabeçalho deve dizer quais tabelas ou receitas precisam existir antes.
 
-Consulte o [histórico de mudanças](../CHANGELOG.md) para migrar as receitas removidas.
+Consulte o [guia de atualização](../docs/upgrading.md#receitas-removidas) para migrar as receitas removidas.

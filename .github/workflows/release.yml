@@ -48,6 +48,33 @@ jobs:
           update-release: 'true'
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Document the release that removes the four optional recipes
+        if: ${{ !cancelled() && steps.release.outputs.release_created == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+        shell: bash
+        run: |
+          previous=$(git describe --first-parent --tags --match 'v[0-9]*' --abbrev=0 HEAD^)
+          removed=$(git diff --no-renames --diff-filter=D --name-only "$previous" HEAD -- \
+            recipes/postgres/{estabelecimentos_clean,socios_clean,empresas_busca_nome,empresas_busca_nome_counts}.sql)
+          [[ -n "$removed" ]] || exit 0
+
+          notes="$RUNNER_TEMP/release-notes.md"
+          gh release view "$TAG" --json body --jq '.body // ""' > "$notes"
+          if ! grep -Fq '<!-- recipe-removal-notice -->' "$notes"; then
+            cat >> "$notes" <<'NOTICE'
+
+          <!-- recipe-removal-notice -->
+          ### Mudança incompatível (breaking change)
+
+          Removemos `estabelecimentos_clean.sql`, `socios_clean.sql`, `empresas_busca_nome.sql` e `empresas_busca_nome_counts.sql`.
+          Cada aplicação define suas regras de limpeza e busca. A carga padrão mantém as mesmas tabelas e colunas.
+          Consulte o [guia de migração](https://github.com/caiopizzol/cnpj-data-pipeline/blob/main/docs/upgrading.md#receitas-removidas) antes de atualizar.
+          NOTICE
+            gh release edit "$TAG" --notes-file "$notes"
+          fi
+
   # A release created with GITHUB_TOKEN doesn't start other workflows, so this calls the image build directly.
   # `!cancelled()` keeps it running when the AI-notes step fails after the release exists.
   docker:

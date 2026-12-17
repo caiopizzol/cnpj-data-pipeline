@@ -109,4 +109,4 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/socios_detalhe.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/regimes_tributarios_detalhe.sql
 ```
 
-Quality flags are available in data_quality_flags and socios_quality_flags. See CHANGELOG.md for recipe migrations. socios_detalhe is the per-sócio denormalization with descriptions (the sócio-grain empresa_detalhe).
+Quality flags are available in data_quality_flags and socios_quality_flags. See docs/upgrading.md#receitas-removidas for recipe migrations. socios_detalhe is the per-sócio denormalization with descriptions (the sócio-grain empresa_detalhe).
