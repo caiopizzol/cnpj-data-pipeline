@@ -50,6 +50,17 @@ class TestRecipeCnaesHierarquia:
             nulls = fetch_row(cur)[0]
         assert nulls == 0, f"{nulls} rows have NULL secao - a divisão is missing from the official map"
 
+    def test_secao_is_constant_within_each_divisao(self, test_db: Database) -> None:
+        """All subclasses in a division share the section recorded for that division."""
+        with test_db.connect().cursor() as cur:
+            cur.execute("""
+                SELECT divisao, array_agg(DISTINCT secao)
+                FROM cnaes_hierarquia
+                GROUP BY divisao
+                HAVING COUNT(DISTINCT secao) > 1
+            """)
+            assert cur.fetchall() == []
+
     def test_codigo_is_unique(self, test_db: Database) -> None:
         """codigo is the natural key - one row per subclasse."""
         with test_db.connect().cursor() as cur:
