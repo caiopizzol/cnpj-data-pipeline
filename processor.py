@@ -6,8 +6,9 @@ import logging
 import os
 import tempfile
 from collections import Counter
-from collections.abc import Generator, Iterable, Iterator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from datetime import date
+from functools import partial
 from pathlib import Path
 from typing import Literal, TextIO
 
@@ -17,6 +18,10 @@ from file_types import COLUMNS, DATE_COLUMNS, ECF_DETAILED_COLUMNS, FILE_MAPPING
 from file_types import get_file_type as get_file_type
 
 logger = logging.getLogger(__name__)
+
+Trace = Callable[[int, str, pl.Series], None]
+Mark = Callable[[str, pl.Series], None]
+FilingKeys = Callable[[pl.DataFrame, int], None]
 
 
 _HEADER_UTF8_FILE_TYPES = {"REGIMETRIBUTARIOCSV"}
@@ -46,9 +51,9 @@ def _detect_ecf_layout(utf8_file: Path) -> Literal["standard", "detailed"] | Non
         if header == ECF_DETAILED_COLUMNS:
             return "detailed"
         raise LayoutDriftError(
-            f"Layout drift in {utf8_file.name} (REGIMETRIBUTARIOCSV): "
+            f"Layout drift in {utf8_file.name} (REGIMETRIBUTARIOCSV), record 1: "
             f"expected {len(ECF_DETAILED_COLUMNS)} pipe-delimited columns "
-            f"{ECF_DETAILED_COLUMNS}, got {len(header)} ({header}). "
+            f"{ECF_DETAILED_COLUMNS}, got {len(header)}. "
             f"Receita Federal may have changed the file layout - update "
             f"ECF_DETAILED_COLUMNS in file_types.py before re-running."
         )
@@ -58,14 +63,14 @@ def _detect_ecf_layout(utf8_file: Path) -> Literal["standard", "detailed"] | Non
     actual = len(first_row)
     if actual != expected:
         raise LayoutDriftError(
-            f"Layout drift in {utf8_file.name} (REGIMETRIBUTARIOCSV): "
+            f"Layout drift in {utf8_file.name} (REGIMETRIBUTARIOCSV), record 1: "
             f"expected {expected} columns, got {actual}. "
             f"Receita Federal may have changed the file layout - update "
             f"COLUMNS['REGIMETRIBUTARIOCSV'] in file_types.py before re-running."
         )
     if [field.strip().lower() for field in first_row] != COLUMNS["REGIMETRIBUTARIOCSV"]:
         raise LayoutDriftError(
-            f"Layout drift in {utf8_file.name}: expected header {COLUMNS['REGIMETRIBUTARIOCSV']}, got {first_row}"
+            f"Layout drift in {utf8_file.name}, record 1: expected header {COLUMNS['REGIMETRIBUTARIOCSV']}"
         )
     return "standard"
 
@@ -165,6 +170,8 @@ def process_file(
     ecf_years: Counter[str] | None = None,
     as_of: date | None = None,
     changes: Counter[str] | None = None,
+    trace: Trace | None = None,
+    filing_keys: FilingKeys | None = None,
 ) -> Generator[tuple[pl.DataFrame, str, list[str]], None, None]:
     """Process a CSV file and yield batches as Polars DataFrames.
 
@@ -174,6 +181,8 @@ def process_file(
         ecf_years: Optional counter of input records by year before ECF grouping.
         as_of: Inclusive upper date bound for monthly records, except scheduled exclusions.
         changes: Accumulate monthly field changes and validation warnings by field.rule.
+        trace: Optional callback for affected logical records in the original CSV.
+        filing_keys: Observe normalized ECF rows before grouping or destination deduplication.
         typed: When true, cast date/numeric columns to their Polars
             typed forms (Date, Float64, Int32). Postgres mode leaves
             this false because the destination column types coerce
@@ -200,7 +209,9 @@ def process_file(
             if ecf_layout is None:
                 return
             if ecf_layout == "detailed":
-                yield from _process_detailed_ecf_file(utf8_file, batch_size=batch_size, typed=typed)
+                yield from _process_detailed_ecf_file(
+                    utf8_file, batch_size=batch_size, typed=typed, trace=trace, filing_keys=filing_keys
+                )
                 return
 
         try:
@@ -219,14 +230,19 @@ def process_file(
         except pl.exceptions.NoDataError:
             return
 
+        first = 2 if has_header else 1
         while (batches := reader.next_batches(1)) is not None:
             for df in batches:
                 if df.is_empty():
                     continue
-                df = transform(df, file_type, changes=changes)
-                df = validate(df, file_type, as_of=as_of, changes=changes)
+                mark = partial(trace, first) if trace else None
+                df = transform(df, file_type, changes=changes, mark=mark)
+                if filing_keys:
+                    filing_keys(df, first)
+                df = validate(df, file_type, as_of=as_of, changes=changes, mark=mark)
                 if typed:
-                    df = apply_typed_casts(df, file_type, changes=changes)
+                    df = apply_typed_casts(df, file_type, changes=changes, mark=mark)
+                first += len(df)
                 yield df, table_name, output_columns
     finally:
         if not has_header:
@@ -234,7 +250,11 @@ def process_file(
 
 
 def _process_detailed_ecf_file(
-    utf8_file: Path, batch_size: int = 50000, typed: bool = False
+    utf8_file: Path,
+    batch_size: int = 50000,
+    typed: bool = False,
+    trace: Trace | None = None,
+    filing_keys: FilingKeys | None = None,
 ) -> Generator[tuple[pl.DataFrame, str, list[str]], None, None]:
     """Process a 12-column pipe-delimited Imunes e Isentas ECF CSV.
 
@@ -265,13 +285,26 @@ def _process_detailed_ecf_file(
     if df.is_empty():
         return
 
+    mark = partial(trace, 2) if trace else None
+    if mark:
+        records = pl.repeat(True, len(df), eager=True)
+        for name in ECF_DETAILED_COLUMNS:
+            if name not in {"f0000_ano", "cnpj", "cod_scp", "forma_trib"}:
+                mark(f"{name}.projected_out", records)
+        mark("filing.grouped", records)
     df = df.select(
         pl.col("f0000_ano").alias("ano"),
         pl.col("cnpj"),
         pl.col("cod_scp").alias("cnpj_da_scp"),
         pl.col("forma_trib").alias("forma_de_tributacao"),
     )
-    df = _transform_regime_tributario(df)
+    df = _transform_regime_tributario(df, mark)
+    if mark:
+        validate(df, file_type, mark=mark)
+        if typed:
+            apply_typed_casts(df, file_type, mark=mark)
+    if filing_keys:
+        filing_keys(df.with_columns(pl.lit("1").alias("quantidade_de_escrituracoes")), 2)
     df = (
         df.group_by(
             ["ano", "cnpj", "cnpj_basico", "cnpj_da_scp", "forma_de_tributacao"],
@@ -283,7 +316,8 @@ def _process_detailed_ecf_file(
 
     for offset in range(0, df.height, batch_size):
         chunk = df.slice(offset, batch_size)
-        chunk = validate(chunk, file_type)
+        if not mark:
+            chunk = validate(chunk, file_type)
         if typed:
             chunk = apply_typed_casts(chunk, file_type)
         yield chunk, table_name, output_columns
@@ -294,7 +328,9 @@ def _record(changes: Counter[str] | None, key: str, count: int) -> None:
         changes[key] += count
 
 
-def transform(df: pl.DataFrame, file_type: str, *, changes: Counter[str] | None = None) -> pl.DataFrame:
+def transform(
+    df: pl.DataFrame, file_type: str, *, changes: Counter[str] | None = None, mark: Mark | None = None
+) -> pl.DataFrame:
     """Apply transformations based on file type."""
     original = df
 
@@ -304,13 +340,17 @@ def transform(df: pl.DataFrame, file_type: str, *, changes: Counter[str] | None 
         invalid_count = df.filter(is_negative).height
         if invalid_count > 0:
             _record(changes, "capital_social.negative", invalid_count)
+            if mark:
+                mark("capital_social.negative", df.select(is_negative).to_series())
             logger.warning(f"capital_social: {invalid_count} negative values → null")
         df = df.with_columns(
             pl.when(is_negative).then(None).otherwise(pl.col("capital_social")).alias("capital_social")
         )
-        if changes is not None:
-            normalized = int((df["capital_social"] != original["capital_social"]).sum())
-            _record(changes, "capital_social.normalized", normalized)
+        if changes is not None or mark:
+            normalized = df["capital_social"] != original["capital_social"]
+            _record(changes, "capital_social.normalized", int(normalized.sum()))
+            if mark:
+                mark("capital_social.normalized", normalized)
 
     if file_type in DATE_COLUMNS:
         for col in DATE_COLUMNS[file_type]:
@@ -321,21 +361,29 @@ def transform(df: pl.DataFrame, file_type: str, *, changes: Counter[str] | None 
                     .otherwise(pl.col(col))
                     .alias(col)
                 )
+                if mark:
+                    mark(f"{col}.placeholder", original[col].is_not_null() & df[col].is_null())
                 if changes is not None:
                     _record(changes, f"{col}.placeholder", df[col].null_count() - original[col].null_count())
 
     if file_type == "ESTABELE" and "pais" in df.columns:
         df = df.with_columns(pl.col("pais").str.zfill(3))
+        if mark:
+            mark("pais.padded", df["pais"] != original["pais"])
         if changes is not None:
             _record(changes, "pais.padded", int((df["pais"] != original["pais"]).sum()))
 
     if file_type == "ESTABELE" and "cep" in df.columns:
         needs_pad = pl.col("cep").str.contains(r"^\d{7}$")
         df = df.with_columns(pl.when(needs_pad).then(pl.col("cep").str.zfill(8)).otherwise(pl.col("cep")).alias("cep"))
+        if mark:
+            mark("cep.padded", df["cep"] != original["cep"])
         if changes is not None:
             _record(changes, "cep.padded", int((df["cep"] != original["cep"]).sum()))
 
     if file_type == "SOCIOCSV" and "cnpj_cpf_do_socio" in df.columns:
+        if mark:
+            mark("cnpj_cpf_do_socio.missing", df["cnpj_cpf_do_socio"].is_null())
         _record(changes, "cnpj_cpf_do_socio.missing", df["cnpj_cpf_do_socio"].null_count())
         df = df.with_columns(pl.col("cnpj_cpf_do_socio").fill_null("00000000000000"))
 
@@ -343,19 +391,23 @@ def transform(df: pl.DataFrame, file_type: str, *, changes: Counter[str] | None 
         df = _add_socio_id(df)
 
     if file_type == "REGIMETRIBUTARIOCSV":
-        df = _transform_regime_tributario(df)
+        df = _transform_regime_tributario(df, mark)
 
     return df
 
 
-def _transform_regime_tributario(df: pl.DataFrame) -> pl.DataFrame:
+def _transform_regime_tributario(df: pl.DataFrame, mark: Mark | None = None) -> pl.DataFrame:
+    original = df
     if "ano" in df.columns:
         df = df.with_columns(pl.col("ano").str.strip_chars().alias("ano"))
 
     if "cnpj" in df.columns:
         cleaned_cnpj = pl.col("cnpj").str.strip_chars().str.replace_all(r"[./-]", "").str.to_uppercase()
         df = df.with_columns(cleaned_cnpj.alias("cnpj"))
-        if not df["cnpj"].str.contains(r"^[0-9A-Z]{12}[0-9]{2}$").fill_null(False).all():
+        valid = df["cnpj"].str.contains(r"^[0-9A-Z]{12}[0-9]{2}$").fill_null(False)
+        if not valid.all():
+            if mark:
+                mark("cnpj.rejected", ~valid)
             raise ValueError("Invalid ECF CNPJ: cannot derive company root")
         df = df.with_columns(pl.col("cnpj").str.slice(0, 8).alias("cnpj_basico"))
 
@@ -380,6 +432,9 @@ def _transform_regime_tributario(df: pl.DataFrame) -> pl.DataFrame:
             pl.col("quantidade_de_escrituracoes").str.strip_chars().alias("quantidade_de_escrituracoes")
         )
 
+    if mark:
+        for name in original.columns:
+            mark(f"{name}.normalized", original[name].ne_missing(df[name]))
     output_cols = OUTPUT_COLUMNS["REGIMETRIBUTARIOCSV"]
     if all(c in df.columns for c in output_cols):
         return df.select(output_cols)
@@ -495,7 +550,12 @@ _FORMAT_RULES: dict[str, list[tuple[str, str, str]]] = {
 
 
 def validate(
-    df: pl.DataFrame, file_type: str, *, as_of: date | None = None, changes: Counter[str] | None = None
+    df: pl.DataFrame,
+    file_type: str,
+    *,
+    as_of: date | None = None,
+    changes: Counter[str] | None = None,
+    mark: Mark | None = None,
 ) -> pl.DataFrame:
     """Validate field formats. Log invalid counts, nullify clearly broken values."""
 
@@ -506,6 +566,8 @@ def validate(
         count = df.filter(invalid).height
         if count > 0:
             _record(changes, f"{col}.invalid_format", count)
+            if mark:
+                mark(f"{col}.invalid_format", df.select(invalid).to_series())
             logger.warning(f"{col}: {count} invalid values (expected {desc})")
 
     if file_type == "ESTABELE" and "uf" in df.columns:
@@ -513,6 +575,8 @@ def validate(
         count = df.filter(invalid_uf).height
         if count > 0:
             _record(changes, "uf.invalid_format", count)
+            if mark:
+                mark("uf.invalid_format", df.select(invalid_uf).to_series())
             logger.warning(f"uf: {count} invalid values (not a valid UF code)")
 
     if file_type in DATE_COLUMNS:
@@ -526,6 +590,8 @@ def validate(
             count = df.filter(unparseable).height
             if count > 0:
                 _record(changes, f"{col}.invalid_date", count)
+                if mark:
+                    mark(f"{col}.invalid_date", df.select(unparseable).to_series())
                 logger.warning(f"{col}: {count} invalid dates → null (unparseable)")
                 df = df.with_columns(pl.when(unparseable).then(None).otherwise(pl.col(col)).alias(col))
 
@@ -534,13 +600,17 @@ def validate(
             count = df.filter(out_of_range).height
             if count > 0:
                 _record(changes, f"{col}.out_of_range", count)
+                if mark:
+                    mark(f"{col}.out_of_range", df.select(out_of_range).to_series())
                 logger.warning(f"{col}: {count} dates out of range → null (future or before 1900)")
                 df = df.with_columns(pl.when(out_of_range).then(None).otherwise(pl.col(col)).alias(col))
 
     return df
 
 
-def apply_typed_casts(df: pl.DataFrame, file_type: str, *, changes: Counter[str] | None = None) -> pl.DataFrame:
+def apply_typed_casts(
+    df: pl.DataFrame, file_type: str, *, changes: Counter[str] | None = None, mark: Mark | None = None
+) -> pl.DataFrame:
     """Cast string columns to their typed Polars forms.
 
     Postgres mode doesn't need this - COPY coerces strings via the column
@@ -568,6 +638,8 @@ def apply_typed_casts(df: pl.DataFrame, file_type: str, *, changes: Counter[str]
                 df = df.with_columns(pl.col(col).str.strptime(pl.Date, "%Y%m%d", strict=False).alias(col))
             elif col_dtype == pl.Null:
                 df = df.with_columns(pl.col(col).cast(pl.Date))
+            if mark:
+                mark(f"{col}.cast_loss", original[col].is_not_null() & df[col].is_null())
             if changes is not None:
                 _record(changes, f"{col}.cast_loss", df[col].null_count() - original[col].null_count())
 
@@ -575,6 +647,8 @@ def apply_typed_casts(df: pl.DataFrame, file_type: str, *, changes: Counter[str]
         if col in df.columns:
             dtype = pl.Float64 if kind == "float" else pl.Int32
             df = df.with_columns(pl.col(col).cast(dtype, strict=False))
+            if mark:
+                mark(f"{col}.cast_loss", original[col].is_not_null() & df[col].is_null())
             if changes is not None:
                 _record(changes, f"{col}.cast_loss", df[col].null_count() - original[col].null_count())
 

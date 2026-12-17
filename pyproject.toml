@@ -22,7 +22,7 @@ build-backend = "hatchling.build"
 # initial.sql ships next to database.py, which reads it from its own directory.
 only-include = [
     "file_types.py", "config.py", "database.py", "downloader.py", "processor.py", "parquet_writer.py", "main.py",
-    "monthly_keys.py", "initial.sql",
+    "monthly_keys.py", "source_store.py", "initial.sql",
 ]
 
 [tool.pytest.ini_options]

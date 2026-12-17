@@ -9,7 +9,7 @@ RUN uv export --locked --no-dev --no-emit-project -o /tmp/requirements.txt \
     && uv pip install --system --require-hashes --no-deps -r /tmp/requirements.txt \
     && rm /tmp/requirements.txt
 
-COPY file_types.py config.py database.py downloader.py processor.py monthly_keys.py parquet_writer.py main.py ./
+COPY file_types.py config.py database.py downloader.py processor.py monthly_keys.py source_store.py parquet_writer.py main.py ./
 COPY initial.sql ./
 RUN uv pip install --system --no-deps -e .
 

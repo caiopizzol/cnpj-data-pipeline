@@ -106,3 +106,23 @@ def test_missing_complete_record_fails_closed(tmp_path: Path, monkeypatch: pytes
         path.write_bytes(data[: len(data) // 2])
         with pytest.raises(ValueError, match="Truncated"):
             keys.summary()
+
+
+def test_duplicate_locations_survive_compaction_and_preserve_variants(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(monthly_keys, "_MAX_RUNS", 4)
+    monkeypatch.setattr(monthly_keys, "_RUN_ROWS", 2)
+    records: dict[tuple[str, int], int] = {}
+
+    def locate(table: str, group: int, variant: int, archive: str, member: str, record: int) -> None:
+        assert table == "cnaes" and group == 1 and archive == "Cnaes.zip"
+        records[member, record] = variant
+
+    with MonthlyKeys(locate) as keys:
+        for member in ("first", "second"):
+            batch = pl.DataFrame({"codigo": ["01"] * 9, "descricao": ["a", "b", "c"] * 3})
+            keys.observe("cnaes", batch, 5, archive="Cnaes.zip", member=member)
+        assert keys.summary()["cnaes"] == {"distinct_keys": 1, "duplicate_rows": 17, "conflicting_keys": 1}
+    assert set(records.values()) == {1, 2, 3}
+    assert len(records) == 18
+    for n in range(5, 14):
+        assert records["first", n] == records["second", n] == records["first", 5 + (n - 5) % 3]
