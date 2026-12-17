@@ -7,7 +7,7 @@ from psycopg2.extras import LoggingConnection
 
 from database import Database
 from scripts import data_quality_report
-from tests.expect import Expect, transcript
+from tests.expect import Expect, quality_text, transcript
 from tests.integration.support import apply_recipe
 
 
@@ -111,7 +111,5 @@ VALUES ('00000000-0000-0000-0000-000000000001', '00000000', '2', '***123456**', 
     assert samples == ([] if name == "full" else [("estabelecimentos", "0.5" if argv else "0.1")])
     assert status == 0
     streams = capsys.readouterr()
-    stdout = re.sub(r"(?m)^Generated: `\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00`", "Generated: `<UTC>`", streams.out)
-    stdout = stdout.replace("  \n", "<two spaces>\n")
     command = " ".join(["data_quality_report.py", *argv])
-    expect(f"quality/{name}", setup + "\n" + transcript(command, status, stdout, streams.err))
+    expect(f"quality/{name}", setup + "\n" + transcript(command, status, quality_text(streams.out), streams.err))

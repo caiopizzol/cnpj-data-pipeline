@@ -1,6 +1,7 @@
 """Text recordings for pytest. Run a selected test with --record-expects, then review its diff."""
 
 import json
+import re
 from collections.abc import Callable
 from importlib.metadata import version
 from pathlib import Path
@@ -24,6 +25,11 @@ def transcript(command: str, status: int, stdout: str, stderr: str) -> str:
 
 def pretty(value: object) -> str:
     return json.dumps(value, indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+
+
+def quality_text(report: str) -> str:
+    report = re.sub(r"(?m)^Generated: `\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00`", "Generated: `<UTC>`", report)
+    return report.replace("  \n", "<two spaces>\n")
 
 
 def report_text(path: Path, sources: dict[str, dict[str, str]], *, monthly: bool = False) -> str:
