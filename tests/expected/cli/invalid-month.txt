@@ -1,0 +1,13 @@
+[
+  "entidades-imunes-e-isentas.zip",
+  "entidades-lucro-real.zip",
+  "other.zip"
+]
+$ cnpj-pipeline --ecf --month 2024-01
+exit 1
+--- stdout ---
+
+--- stderr ---
+<time> - ERROR - --month cannot be used with --ecf (ECF files are not organized by month)
+
+--- end ---

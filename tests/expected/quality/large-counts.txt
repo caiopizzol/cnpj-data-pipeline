@@ -1,0 +1,119 @@
+Measurements
+{
+  "capital_sentinel": {
+    "nulls": 5,
+    "sentinel": 4,
+    "total": 9876
+  },
+  "cep_validity": {
+    "malformed": 8,
+    "nulls": 6,
+    "total": 12345,
+    "zero_sentinel": 7
+  },
+  "cnpj_check_digits": {
+    "examples": [
+      {
+        "basico": "00000000",
+        "expected": "30",
+        "ordem": "0018",
+        "stored": "00"
+      }
+    ],
+    "invalid": 1,
+    "scan_mode": "full",
+    "total": 12345,
+    "valid": 12344
+  },
+  "enriched_orphans": {
+    "available": true,
+    "rows": [
+      {
+        "enriched_orphans": 56,
+        "label": "estabelecimentos.pais",
+        "monthly_orphans": 1234
+      }
+    ]
+  },
+  "exterior_uf": {
+    "exterior": 3,
+    "total": 12345
+  },
+  "orphan_fks": [
+    {
+      "label": "estabelecimentos.pais ∉ paises",
+      "orphans": 1234
+    }
+  ],
+  "representante_sentinel": {
+    "sentinel": 789,
+    "total": 1000001
+  }
+}
+# Data quality report
+
+Generated: `<UTC>`<two spaces>
+Scope: full table scan
+
+## CNPJ check-digit validation
+
+Scan mode: `full`
+
+| Metric | Count | % |
+|---|---:|---:|
+| Total rows scanned | 12,345 | 100% |
+| Valid check digits | 12,344 | 99.9919% |
+| Invalid check digits | 1 | 0.0081% |
+
+### First invalid examples
+
+| cnpj_basico | cnpj_ordem | stored DV | expected DV |
+|---|---|---|---|
+| `00000000` | `0018` | `00` | `30` |
+
+## Orphan foreign-key references
+
+Rows whose lookup code has no match in the reference table. NULLs excluded. Treat these as signals to inspect; historical or retired codes may still be legitimate source data.
+
+| Relationship | Orphan count |
+|---|---:|
+| estabelecimentos.pais ∉ paises | 1,234 |
+
+## Enriched-domain coverage
+
+Orphans against the raw monthly lookup vs the enriched lookup. The difference is what official supplemental rows resolve; the enriched column is what stays genuinely unresolved.
+
+| Relationship | Monthly orphans | After enrichment |
+|---|---:|---:|
+| estabelecimentos.pais | 1,234 | 56 |
+
+## Exterior (uf='EX') estabelecimentos
+
+| Metric | Count | % |
+|---|---:|---:|
+| Total estabelecimentos | 12,345 | 100% |
+| With uf='EX' | 3 | 0.0243% |
+
+## capital_social sentinel (999999999999)
+
+| Metric | Count | % |
+|---|---:|---:|
+| Total empresas | 9,876 | 100% |
+| capital_social = 999999999999 | 4 | 0.0405% |
+| capital_social IS NULL | 5 | 0.0506% |
+
+## representante_legal sentinel ('***000000**' + qualificacao '00')
+
+| Metric | Count | % |
+|---|---:|---:|
+| Total socios | 1,000,001 | 100% |
+| Sentinel rows | 789 | 0.0789% |
+
+## CEP validity
+
+| Metric | Count | % |
+|---|---:|---:|
+| Total estabelecimentos | 12,345 | 100% |
+| cep IS NULL | 6 | 0.0486% |
+| cep = '00000000' | 7 | 0.0567% |
+| cep malformed (not 8 digits) | 8 | 0.0648% |

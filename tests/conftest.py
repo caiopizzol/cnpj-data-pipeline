@@ -1,7 +1,9 @@
 """Tiny local source shared by end-to-end pipeline tests."""
 
+import os
 import subprocess
 from collections.abc import Iterator
+from difflib import unified_diff
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import BytesIO
 from pathlib import Path
@@ -9,6 +11,8 @@ from threading import Event, Thread
 from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
+
+from tests.expect import Expect, archive_member
 
 
 @pytest.fixture
@@ -21,7 +25,15 @@ def source_files() -> dict[str, dict[str, str]]:
 
 
 @pytest.fixture
-def source_server(source_files: dict[str, dict[str, str]]) -> Iterator[tuple[str, Event, list[str]]]:
+def source_compression() -> int:
+    """Tests recording archive hashes use ZIP_STORED to avoid differences between zlib versions."""
+    return ZIP_DEFLATED
+
+
+@pytest.fixture
+def source_server(
+    source_files: dict[str, dict[str, str]], source_compression: int
+) -> Iterator[tuple[str, Event, list[str]]]:
     archives = {f"/2024-01/{filename}": members for filename, members in source_files.items()}
 
     fail_second_shard = Event()
@@ -51,9 +63,11 @@ def source_server(source_files: dict[str, dict[str, str]]) -> Iterator[tuple[str
                 self.send_error(503, "Second shard unavailable")
             else:
                 buffer = BytesIO()
-                with ZipFile(buffer, "w", compression=ZIP_DEFLATED) as archive:
+                with ZipFile(buffer, "w") as archive:
                     for member, csv in archives[self.path].items():
-                        archive.writestr(member, csv.encode("iso-8859-1"))
+                        archive.writestr(
+                            archive_member(member), csv.encode("iso-8859-1"), compress_type=source_compression
+                        )
                 self.respond(200, buffer.getvalue(), "application/zip")
 
         def log_message(self, format: str, *args: object) -> None:
@@ -76,3 +90,31 @@ def repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.chdir(tmp_path)
     subprocess.run(["git", "init", "-q"], check=True)
     return tmp_path
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption("--record-expects", action="store_true", help="Write expected output locally for review")
+
+
+@pytest.fixture(scope="session")
+def expect(pytestconfig: pytest.Config) -> Expect:
+    record = pytestconfig.getoption("record_expects") is True
+    if record and os.environ.get("CI"):
+        raise pytest.UsageError("Cannot record expected output in CI")
+    directory = Path(__file__).parent / "expected"
+    written: set[Path] = set()
+
+    def compare(name: str, actual: str) -> None:
+        path = directory / f"{name}.txt"
+        if record and path not in written:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(actual, encoding="utf-8")
+            written.add(path)
+        if not path.is_file():
+            pytest.fail(f"Missing {path.name}. Run locally with --record-expects and review the recording.")
+        expected = path.read_text(encoding="utf-8")
+        if actual != expected:
+            diff = unified_diff(expected.splitlines(True), actual.splitlines(True), fromfile=path.name, tofile="actual")
+            pytest.fail("".join(diff), pytrace=False)
+
+    return compare

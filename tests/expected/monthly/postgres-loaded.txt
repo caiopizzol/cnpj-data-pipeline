@@ -1,0 +1,78 @@
+Source files
+{
+  "Empresas0.zip": {
+    "0.EMPRECSV.csv": "\"00000001\";\"First\";\"2062\";\"49\";\"10,00\";\"01\";\"\"\n\"00000002\";\"Second\";\"2062\";\"49\";\"-1,00\";\"01\";\"\"\n"
+  },
+  "Empresas1.zip": {
+    "1.EMPRECSV.csv": "\"00000001\";\"Edited\";\"2062\";\"49\";\"10,00\";\"01\";\"\"\n\"00000002\";\"Second\";\"2062\";\"49\";\"-1,00\";\"01\";\"\"\n"
+  },
+  "Other.zip": {
+    "notes.txt": "Other release"
+  },
+  "Simples.zip": {
+    "SIMPLESCSV.csv": "\"00000001\";\"S\";\"20240201\";\"20241231\";\"N\";\"0\";\"\"\n"
+  }
+}
+Report
+{
+  "archives": {
+    "Empresas0.zip": {
+      "members": {
+        "0.EMPRECSV.csv": {
+          "changes": {
+            "capital_social.negative": 1,
+            "capital_social.normalized": 1
+          },
+          "rows": 2
+        }
+      },
+      "sha256": "f105cbd04c11702c4d31ec843505ebef41443f2e1b4c8cf543e97839162be04d"
+    },
+    "Empresas1.zip": {
+      "members": {
+        "1.EMPRECSV.csv": {
+          "changes": {
+            "capital_social.negative": 1,
+            "capital_social.normalized": 1
+          },
+          "rows": 2
+        }
+      },
+      "sha256": "75a2e414de5421c65a25080fdd318c2ad187c7c50e18ce4eb9e2368e9e2792be"
+    },
+    "Simples.zip": {
+      "members": {
+        "SIMPLESCSV.csv": {
+          "changes": {
+            "data_opcao_pelo_mei.placeholder": 1,
+            "data_opcao_pelo_simples.out_of_range": 1
+          },
+          "rows": 1
+        }
+      },
+      "sha256": "45e1a33c6856c60e8805ddd07f4e8156f2b09c2614e38cafa09c2ab58ee3e69c"
+    }
+  },
+  "as_of": "2024-01-31",
+  "keys": {
+    "dados_simples": {
+      "conflicting_keys": 0,
+      "distinct_keys": 1,
+      "duplicate_rows": 0
+    },
+    "empresas": {
+      "conflicting_keys": 1,
+      "distinct_keys": 2,
+      "duplicate_rows": 2
+    }
+  },
+  "month": "2024-01",
+  "output": "postgres",
+  "pipeline": "<installed version>",
+  "skipped": [],
+  "status": "loaded",
+  "unsupported": [
+    "Other.zip"
+  ],
+  "version": 1
+}

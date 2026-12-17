@@ -5,6 +5,7 @@ from pathlib import Path
 from threading import Event
 from typing import TypedDict
 from unittest.mock import Mock
+from zipfile import ZIP_STORED
 
 import msgspec
 import polars as pl
@@ -13,27 +14,12 @@ import pytest
 from config import Config, OutputFormat
 from database import Database
 from main import main
-
-
-class Member(TypedDict):
-    rows: int
-    changes: dict[str, int]
-
-
-class Archive(TypedDict):
-    sha256: str
-    members: dict[str, Member]
+from tests.expect import Expect, report_text
 
 
 class Report(TypedDict):
-    version: int
-    month: str
-    status: str
-    as_of: str
-    archives: dict[str, Archive]
-    unsupported: list[str]
+    archives: dict[str, object]
     skipped: list[str]
-    keys: dict[str, dict[str, int]]
 
 
 @pytest.fixture
@@ -48,8 +34,11 @@ def source_files() -> dict[str, dict[str, str]]:
     }
 
 
+@pytest.mark.parametrize("source_compression", [ZIP_STORED])
 @pytest.mark.parametrize("output,workers", [("postgres", 1), ("postgres", 2), ("parquet", 1), ("parquet", 2)])
 def test_monthly_evidence(
+    expect: Expect,
+    source_files: dict[str, dict[str, str]],
     source_server: tuple[str, Event, list[str]],
     tmp_path: Path,
     empty_db: Database,
@@ -73,21 +62,7 @@ def test_monthly_evidence(
     monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--monthly-report", str(path)])
     main(cfg)
     observed = msgspec.json.decode(path.read_bytes(), type=Report)
-    assert observed["version"] == 1 and observed["month"] == "2024-01"
-    assert observed["status"] == "loaded" and observed["as_of"] == "2024-01-31"
-    assert observed["unsupported"] == ["Other.zip"]
-    assert observed["skipped"] == []
-    assert observed["keys"]["empresas"] == {"distinct_keys": 2, "duplicate_rows": 2, "conflicting_keys": 1}
-    assert len(observed["archives"]) == 3
-    assert all(len(item["sha256"]) == 64 for item in observed["archives"].values())
-    assert observed["archives"]["Empresas0.zip"]["members"]["0.EMPRECSV.csv"] == {
-        "rows": 2,
-        "changes": {"capital_social.normalized": 1, "capital_social.negative": 1},
-    }
-    assert observed["archives"]["Simples.zip"]["members"]["SIMPLESCSV.csv"]["changes"] == {
-        "data_opcao_pelo_simples.out_of_range": 1,
-        "data_opcao_pelo_mei.placeholder": 1,
-    }
+    expect(f"monthly/{output}-loaded", report_text(path, source_files, monthly=True))
     assert b"First" not in path.read_bytes()
     if output == "postgres":
         with empty_db.connect().cursor() as cur:
@@ -103,13 +78,18 @@ def test_monthly_evidence(
 
     main(cfg)
     skipped = msgspec.json.decode(path.read_bytes(), type=Report)
-    assert skipped["status"] == "unchanged"
+    expect(f"monthly/{output}-repeat", report_text(path, source_files, monthly=True))
     assert skipped["skipped"] == sorted(observed["archives"])
-    assert skipped["archives"] == {} and skipped["keys"] == {}
 
 
+@pytest.mark.parametrize("source_compression", [ZIP_STORED])
 def test_report_covers_only_replayed_files(
-    source_server: tuple[str, Event, list[str]], tmp_path: Path, empty_db: Database, monkeypatch: pytest.MonkeyPatch
+    expect: Expect,
+    source_files: dict[str, dict[str, str]],
+    source_server: tuple[str, Event, list[str]],
+    tmp_path: Path,
+    empty_db: Database,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     url, fault, _ = source_server
     path = tmp_path / "evidence.json"
@@ -129,9 +109,7 @@ def test_report_covers_only_replayed_files(
     assert not path.exists()
     fault.clear()
     main(cfg)
-    observed = msgspec.json.decode(path.read_bytes(), type=Report)
-    assert observed["skipped"] == ["Empresas0.zip"]
-    assert observed["keys"]["empresas"]["duplicate_rows"] == 0
+    expect("monthly/replayed", report_text(path, source_files, monthly=True))
 
 
 @pytest.mark.parametrize("flag", ["--list", "--ecf"])
@@ -168,7 +146,12 @@ def test_report_does_not_clobber_parquet_output(tmp_path: Path, monkeypatch: pyt
 
 @pytest.mark.parametrize("source_files", [{"Cnaes.zip": {"CNAECSV.csv": '"0111301";"Cultivo de café"\n'}}])
 def test_complete_month_reports_unchanged_without_downloading(
-    source_server: tuple[str, Event, list[str]], tmp_path: Path, empty_db: Database, monkeypatch: pytest.MonkeyPatch
+    expect: Expect,
+    source_files: dict[str, dict[str, str]],
+    source_server: tuple[str, Event, list[str]],
+    tmp_path: Path,
+    empty_db: Database,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     url, _, downloads = source_server
     path = tmp_path / "report.json"
@@ -178,9 +161,5 @@ def test_complete_month_reports_unchanged_without_downloading(
     assert downloads == ["/2024-01/Cnaes.zip"]
     downloads.clear()
     main(cfg)
-    report = msgspec.json.decode(path.read_bytes(), type=Report)
     assert downloads == []
-    assert report["status"] == "unchanged"
-    assert report["skipped"] == ["Cnaes.zip"]
-    assert report["unsupported"] == []
-    assert report["archives"] == {} and report["keys"] == {}
+    expect("monthly/complete", report_text(path, source_files, monthly=True))

@@ -82,3 +82,8 @@ verify-image:
 
 verify-changed base="origin/main":
     uv run --frozen python scripts/verify_changed.py "{{just_executable()}}" {{quote(base)}}
+
+# Run a selected test locally and review the generated files under tests/expected before committing.
+[positional-arguments]
+record-expects +tests:
+    sh scripts/with-postgres.sh uv run --frozen pytest --record-expects "$@"

@@ -1,29 +1,16 @@
 """Tests for scripts/data_quality_report.py."""
 
 import argparse
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock
 
 import pytest
 from psycopg2.extensions import connection
 from psycopg2.extensions import cursor as pg_cursor
 
 from scripts import data_quality_report as report_module
-from scripts.data_quality_report import cnpj_expected_dv, format_report, sample_pct
+from scripts.data_quality_report import cnpj_expected_dv, sample_pct
+from tests.expect import Expect, pretty, quality_text, transcript
 from tests.mocks import mock_member
-
-
-def _base_measurements(enriched_orphans: report_module.EnrichedMeasurement) -> report_module.Measurements:
-    """Minimal measurement dict for format_report, parameterized on the
-    enriched-coverage section under test."""
-    return {
-        "cnpj_check_digits": {"total": 0, "valid": 0, "invalid": 0, "examples": [], "scan_mode": "sample 0.1%"},
-        "orphan_fks": [{"label": "estabelecimentos.pais ∉ paises", "orphans": 3}],
-        "enriched_orphans": enriched_orphans,
-        "exterior_uf": {"total": 10, "exterior": 1},
-        "capital_sentinel": {"total": 10, "sentinel": 0, "nulls": 0},
-        "representante_sentinel": {"total": 10, "sentinel": 0},
-        "cep_validity": {"total": 10, "nulls": 0, "zero_sentinel": 0, "malformed": 0},
-    }
 
 
 class TestCnpjExpectedDV:
@@ -81,82 +68,6 @@ class TestSamplePct:
             sample_pct(value)
 
 
-class TestFormatReportEnrichedSection:
-    """Render-level coverage for the enriched-domain coverage section."""
-
-    def test_renders_monthly_vs_enriched_table(self) -> None:
-        report = format_report(
-            _base_measurements(
-                {
-                    "available": True,
-                    "rows": [
-                        {
-                            "label": "estabelecimentos.motivo_situacao_cadastral",
-                            "monthly_orphans": 5,
-                            "enriched_orphans": 1,
-                        }
-                    ],
-                }
-            ),
-            scope={"scope_str": "Bernoulli sample 0.1%"},
-        )
-        assert "## Enriched-domain coverage" in report
-        assert "Monthly orphans" in report and "After enrichment" in report
-        assert "estabelecimentos.motivo_situacao_cadastral" in report
-
-    def test_renders_unavailable_note(self) -> None:
-        report = format_report(
-            _base_measurements({"available": False, "rows": []}),
-            scope={"scope_str": "Bernoulli sample 0.1%"},
-        )
-        assert "## Enriched-domain coverage" in report
-        assert "reference_domains_enriched.sql" in report
-
-
-@pytest.mark.parametrize(
-    "argv,expected_sample,expected_scope",
-    [
-        ([], 0.1, "Check digits: Bernoulli sample 0.1%; other measurements: full table scans"),
-        (["--sample-pct", "0.5"], 0.5, "Check digits: Bernoulli sample 0.5%; other measurements: full table scans"),
-        (["--full"], None, "full table scan"),
-    ],
-)
-def test_cli_report_scope_matches_measurement_sampling(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    argv: list[str],
-    expected_sample: float | None,
-    expected_scope: str,
-) -> None:
-    """The printed scope distinguishes check-digit sampling from full-table measurements."""
-    monkeypatch.setenv("DATABASE_URL", "postgresql://unused/test")
-    conn = Mock(spec_set=connection)
-    monkeypatch.setattr(report_module.psycopg2, "connect", Mock(return_value=conn))
-    measurements = _base_measurements({"available": False, "rows": []})
-    measure_digits = Mock(return_value=measurements["cnpj_check_digits"])
-    monkeypatch.setattr(report_module, "measure_cnpj_check_digits", measure_digits)
-    full_table_measurements: dict[str, Mock] = {}
-    for name in (
-        "orphan_fks",
-        "enriched_orphans",
-        "exterior_uf",
-        "capital_sentinel",
-        "representante_sentinel",
-        "cep_validity",
-    ):
-        measurement = Mock(return_value=measurements[name])
-        monkeypatch.setattr(report_module, f"measure_{name}", measurement)
-        full_table_measurements[name] = measurement
-
-    assert report_module.main(argv) == 0
-
-    assert f"Scope: {expected_scope}\n" in capsys.readouterr().out
-    measure_digits.assert_called_once_with(conn, sample_pct=expected_sample)
-    for measurement in full_table_measurements.values():
-        measurement.assert_called_once_with(conn)
-    mock_member(conn, "close").assert_called_once_with()
-
-
 @pytest.mark.parametrize(
     "row, message",
     [(None, "Count query returned no row"), ((), "Expected an integer"), (("42",), "Expected an integer")],
@@ -189,9 +100,33 @@ def test_check_digits_distinguishes_invalid_text_and_wrong_column_types() -> Non
         report_module.measure_cnpj_check_digits(conn)
 
 
+def test_format_report_groups_large_counts_and_rounds_percentages(expect: Expect) -> None:
+    measurements: report_module.Measurements = {
+        "cnpj_check_digits": {
+            "total": 12_345,
+            "valid": 12_344,
+            "invalid": 1,
+            "examples": [{"basico": "00000000", "ordem": "0018", "stored": "00", "expected": "30"}],
+            "scan_mode": "full",
+        },
+        "orphan_fks": [{"label": "estabelecimentos.pais ∉ paises", "orphans": 1_234}],
+        "enriched_orphans": {
+            "available": True,
+            "rows": [{"label": "estabelecimentos.pais", "monthly_orphans": 1_234, "enriched_orphans": 56}],
+        },
+        "exterior_uf": {"total": 12_345, "exterior": 3},
+        "capital_sentinel": {"total": 9_876, "sentinel": 4, "nulls": 5},
+        "representante_sentinel": {"total": 1_000_001, "sentinel": 789},
+        "cep_validity": {"total": 12_345, "nulls": 6, "zero_sentinel": 7, "malformed": 8},
+    }
+    report = report_module.format_report(measurements, scope={"scope_str": "full table scan"})
+    expect("quality/large-counts", "Measurements\n" + pretty(measurements) + quality_text(report))
+
+
 def test_missing_database_url_reports_to_stderr(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], expect: Expect
 ) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
-    assert report_module.main([]) == 1
-    assert capsys.readouterr().err == "DATABASE_URL not set\n"
+    status = report_module.main([])
+    streams = capsys.readouterr()
+    expect("quality/no-database", transcript("data_quality_report.py", status, streams.out, streams.err))

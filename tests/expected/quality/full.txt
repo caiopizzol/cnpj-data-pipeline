@@ -1,0 +1,107 @@
+INSERT INTO estabelecimentos (cnpj_basico, cnpj_ordem, cnpj_dv, motivo_situacao_cadastral)
+VALUES ('00000000', '0001', '91', '32'), ('33000167', '0001', '01', '32'),
+       ('00394460', '0058', '87', '32'), ('00000000', '0006', '04', '32'),
+       ('00000000', '0018', '00', '99');
+UPDATE estabelecimentos SET cep = '00000000', uf = 'EX' WHERE cnpj_ordem = '0018';
+UPDATE estabelecimentos SET cep = 'abc' WHERE cnpj_ordem = '0006';
+INSERT INTO empresas (cnpj_basico, capital_social) VALUES ('00000000', 999999999999), ('33000167', NULL);
+INSERT INTO socios (socio_id, cnpj_basico, identificador_de_socio, cnpj_cpf_do_socio,
+                    representante_legal, qualificacao_do_representante_legal)
+VALUES ('00000000-0000-0000-0000-000000000001', '00000000', '2', '***123456**', '***000000**', '00');
+Apply reference_domains_enriched
+$ data_quality_report.py --full
+exit 0
+--- stdout ---
+# Data quality report
+
+Generated: `<UTC>`<two spaces>
+Scope: full table scan
+
+## CNPJ check-digit validation
+
+Scan mode: `full`
+
+| Metric | Count | % |
+|---|---:|---:|
+| Total rows scanned | 5 | 100% |
+| Valid check digits | 4 | 80.0000% |
+| Invalid check digits | 1 | 20.0000% |
+
+### First invalid examples
+
+| cnpj_basico | cnpj_ordem | stored DV | expected DV |
+|---|---|---|---|
+| `00000000` | `0018` | `00` | `30` |
+
+## Orphan foreign-key references
+
+Rows whose lookup code has no match in the reference table. NULLs excluded. Treat these as signals to inspect; historical or retired codes may still be legitimate source data.
+
+| Relationship | Orphan count |
+|---|---:|
+| estabelecimentos.cnae_fiscal_principal ∉ cnaes | 0 |
+| estabelecimentos.municipio ∉ municipios | 0 |
+| estabelecimentos.motivo_situacao_cadastral ∉ motivos | 5 |
+| estabelecimentos.pais ∉ paises | 0 |
+| empresas.natureza_juridica ∉ naturezas_juridicas | 0 |
+| empresas.qualificacao_responsavel ∉ qualificacoes_socios | 0 |
+| socios.pais ∉ paises | 0 |
+| socios.qualificacao_do_socio ∉ qualificacoes_socios | 0 |
+| socios.qualificacao_do_representante_legal ∉ qualificacoes_socios (≠ '00') | 0 |
+
+## Enriched-domain coverage
+
+Orphans against the raw monthly lookup vs the enriched lookup. The difference is what official supplemental rows resolve; the enriched column is what stays genuinely unresolved.
+
+| Relationship | Monthly orphans | After enrichment |
+|---|---:|---:|
+| estabelecimentos.motivo_situacao_cadastral | 5 | 1 |
+| estabelecimentos.pais | 0 | 0 |
+| empresas.qualificacao_responsavel | 0 | 0 |
+| socios.pais | 0 | 0 |
+| socios.qualificacao_do_socio | 0 | 0 |
+| socios.qualificacao_do_representante_legal (≠ '00') | 0 | 0 |
+
+## Exterior (uf='EX') estabelecimentos
+
+| Metric | Count | % |
+|---|---:|---:|
+| Total estabelecimentos | 5 | 100% |
+| With uf='EX' | 1 | 20.0000% |
+
+## capital_social sentinel (999999999999)
+
+| Metric | Count | % |
+|---|---:|---:|
+| Total empresas | 2 | 100% |
+| capital_social = 999999999999 | 1 | 50.0000% |
+| capital_social IS NULL | 1 | 50.0000% |
+
+## representante_legal sentinel ('***000000**' + qualificacao '00')
+
+| Metric | Count | % |
+|---|---:|---:|
+| Total socios | 1 | 100% |
+| Sentinel rows | 1 | 100.0000% |
+
+## CEP validity
+
+| Metric | Count | % |
+|---|---:|---:|
+| Total estabelecimentos | 5 | 100% |
+| cep IS NULL | 3 | 60.0000% |
+| cep = '00000000' | 1 | 20.0000% |
+| cep malformed (not 8 digits) | 1 | 20.0000% |
+
+
+--- stderr ---
+Connecting to database... (scope: full table scan)
+Measuring CNPJ check digits...
+Measuring orphan FK references...
+Measuring enriched-domain coverage...
+Measuring Exterior UF count...
+Measuring capital_social sentinel...
+Measuring representante_legal sentinel...
+Measuring CEP validity...
+
+--- end ---

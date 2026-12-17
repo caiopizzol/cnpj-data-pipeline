@@ -1,0 +1,8 @@
+$ data_quality_report.py
+exit 1
+--- stdout ---
+
+--- stderr ---
+DATABASE_URL not set
+
+--- end ---

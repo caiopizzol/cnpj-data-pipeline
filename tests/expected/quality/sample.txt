@@ -1,0 +1,80 @@
+Empty database
+$ data_quality_report.py --sample-pct 0.5
+exit 0
+--- stdout ---
+# Data quality report
+
+Generated: `<UTC>`<two spaces>
+Scope: Check digits: Bernoulli sample 0.5%; other measurements: full table scans
+
+## CNPJ check-digit validation
+
+Scan mode: `sample 0.5%`
+
+| Metric | Count | % |
+|---|---:|---:|
+| Total rows scanned | 0 | 100% |
+
+## Orphan foreign-key references
+
+Rows whose lookup code has no match in the reference table. NULLs excluded. Treat these as signals to inspect; historical or retired codes may still be legitimate source data.
+
+| Relationship | Orphan count |
+|---|---:|
+| estabelecimentos.cnae_fiscal_principal ∉ cnaes | 0 |
+| estabelecimentos.municipio ∉ municipios | 0 |
+| estabelecimentos.motivo_situacao_cadastral ∉ motivos | 0 |
+| estabelecimentos.pais ∉ paises | 0 |
+| empresas.natureza_juridica ∉ naturezas_juridicas | 0 |
+| empresas.qualificacao_responsavel ∉ qualificacoes_socios | 0 |
+| socios.pais ∉ paises | 0 |
+| socios.qualificacao_do_socio ∉ qualificacoes_socios | 0 |
+| socios.qualificacao_do_representante_legal ∉ qualificacoes_socios (≠ '00') | 0 |
+
+## Enriched-domain coverage
+
+Enriched lookup tables not found - apply `recipes/postgres/reference_domains_enriched.sql` to measure how many orphans the official supplemental rows resolve.
+
+## Exterior (uf='EX') estabelecimentos
+
+| Metric | Count | % |
+|---|---:|---:|
+| Total estabelecimentos | 0 | 100% |
+| With uf='EX' | 0 | n/a |
+
+## capital_social sentinel (999999999999)
+
+| Metric | Count | % |
+|---|---:|---:|
+| Total empresas | 0 | 100% |
+| capital_social = 999999999999 | 0 | n/a |
+| capital_social IS NULL | 0 | n/a |
+
+## representante_legal sentinel ('***000000**' + qualificacao '00')
+
+| Metric | Count | % |
+|---|---:|---:|
+| Total socios | 0 | 100% |
+| Sentinel rows | 0 | n/a |
+
+## CEP validity
+
+| Metric | Count | % |
+|---|---:|---:|
+| Total estabelecimentos | 0 | 100% |
+| cep IS NULL | 0 | n/a |
+| cep = '00000000' | 0 | n/a |
+| cep malformed (not 8 digits) | 0 | n/a |
+
+
+--- stderr ---
+Connecting to database... (scope: Check digits: Bernoulli sample 0.5%; other measurements: full table scans)
+Measuring CNPJ check digits...
+Measuring orphan FK references...
+Measuring enriched-domain coverage...
+Measuring Exterior UF count...
+Measuring capital_social sentinel...
+Measuring representante_legal sentinel...
+Measuring CEP validity...
+
+--- end ---
