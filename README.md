@@ -46,7 +46,7 @@ Consulte `just run --help` para as opções, `just --list` para os comandos e [c
 - [Migre bancos antigos e receitas removidas](docs/upgrading.md) antes de repetir a carga.
 - Faça a carga mensal em um destino separado se os leitores precisarem de uma versão completa durante a atualização. `LOADING_STRATEGY=replace` esvazia tabelas inteiras e uma falha pode deixar dados parciais.
 - Para isolar um schema, crie-o antes e deixe apenas ele no `search_path`. Incluir `public` pode fazer a carga reutilizar tabelas antigas. No shell, use aspas em URLs com parâmetros, como `DATABASE_URL='postgres://user:pass@host:5432/cnpj?sslmode=require&options=-c%20search_path%3Dcnpj'`.
-- Se a Receita corrigir a ECF sem mudar os metadados dos arquivos, rode `just run --ecf --force`. Repita com `--force` se precisar gerar de novo o relatório após a gravação no banco.
+- Se a Receita corrigir a ECF sem mudar os metadados dos arquivos, rode `just run --ecf --force`. Para gerar de novo o relatório após a gravação no PostgreSQL, rode `just run --ecf --force --ecf-report ecf.json`.
 
 ## Trabalhar com os dados
 
