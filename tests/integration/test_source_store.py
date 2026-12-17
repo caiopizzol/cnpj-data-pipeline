@@ -268,3 +268,22 @@ def test_locators_keep_the_exact_member_name(
     with ZipFile(next(root.glob("*.zip"))) as original:
         assert original.read(member) == b'0000001;"a"\n0000001;"b"\n'
     assert [row["member"] for row in duplicates(run)] == [member, member]
+
+
+@pytest.mark.parametrize(
+    "source_files",
+    [{"Cnaes.zip": {"CNAECSV.csv": '0000001;"ok"\n0000002;"a\x00b"\n'}}],
+)
+def test_postgres_nul_removal_can_be_traced(
+    source_server: tuple[str, Event, list[str]], empty_db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url, _, _ = source_server
+    root = tmp_path / "source"
+    cfg = Config(database_url=empty_db.database_url, base_url=url, temp_dir=str(tmp_path / "temp"))
+    monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--source-dir", str(root)])
+    main(cfg)
+    with empty_db.connect().cursor() as cur:
+        cur.execute("SELECT descricao FROM cnaes WHERE codigo = '0000002'")
+        assert cur.fetchone() == ("ab",)
+    (run,) = root.glob("run-*")
+    assert traces(run)["CNAECSV.csv"] == [{"rule": "descricao.nul_byte", "first": 2, "last": 2}]

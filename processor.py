@@ -94,6 +94,7 @@ def _check_records(
     detailed: bool = False,
     destination: TextIO | None = None,
     ecf_years: Counter[str] | None = None,
+    trace: Trace | None = None,
 ) -> None:
     raw: list[str] = []
 
@@ -104,7 +105,8 @@ def _check_records(
             raw.append(line)
             yield line
 
-    expected = len(ECF_DETAILED_COLUMNS if detailed else COLUMNS[file_type])
+    columns = ECF_DETAILED_COLUMNS if detailed else COLUMNS[file_type]
+    expected = len(columns)
     is_ecf = file_type == "REGIMETRIBUTARIOCSV"
     reader = csv.reader(
         record_lines(),
@@ -122,7 +124,12 @@ def _check_records(
                     f"Layout drift in {path.name} ({file_type}), record {record}: "
                     f"expected {expected} columns, got {len(row)}."
                 )
-            if not detailed and '"' in "".join(row):
+            fields = "".join(row) if not detailed or trace else ""
+            if trace and "\x00" in fields:
+                for column, value in zip(columns, row, strict=True):
+                    if "\x00" in value:
+                        trace(record, f"{column}.nul_byte", pl.Series([True]))
+            if not detailed and '"' in fields:
                 _check_quotes("".join(raw), row)
             if ecf_years is not None and is_ecf and record > 1:
                 year = row[-1 if detailed else 0].strip()
@@ -136,16 +143,16 @@ def _check_records(
 
 
 def check_layout(
-    utf8_file: Path, file_type: str, *, ecf_years: Counter[str] | None = None
+    utf8_file: Path, file_type: str, *, ecf_years: Counter[str] | None = None, trace: Trace | None = None
 ) -> Literal["standard", "detailed"] | None:
     """Validate the header and every logical CSV record before loading any batch."""
     layout = _detect_ecf_layout(utf8_file) if file_type == "REGIMETRIBUTARIOCSV" else None
     with open(utf8_file, encoding="utf-8-sig", newline="") as source:
-        _check_records(source, utf8_file, file_type, detailed=layout == "detailed", ecf_years=ecf_years)
+        _check_records(source, utf8_file, file_type, detailed=layout == "detailed", ecf_years=ecf_years, trace=trace)
     return layout
 
 
-def convert_encoding(file_path: Path, file_type: str | None = None) -> Path:
+def convert_encoding(file_path: Path, file_type: str | None = None, *, trace: Trace | None = None) -> Path:
     """Validate monthly records during conversion, avoiding another pass over the file."""
     fd, tmp_path = tempfile.mkstemp(suffix=".utf8.csv")
     os.close(fd)
@@ -155,7 +162,7 @@ def convert_encoding(file_path: Path, file_type: str | None = None) -> Path:
             if file_type is None:
                 outfile.writelines(infile)
             else:
-                _check_records(infile, file_path, file_type, destination=outfile)
+                _check_records(infile, file_path, file_type, destination=outfile, trace=trace)
     except BaseException:
         utf8_file.unlink(missing_ok=True)
         raise
@@ -201,11 +208,11 @@ def process_file(
     has_header = file_type in _HEADER_UTF8_FILE_TYPES
     separator = _csv_separator(file_type)
 
-    utf8_file = file_path if has_header else convert_encoding(file_path, file_type)
+    utf8_file = file_path if has_header else convert_encoding(file_path, file_type, trace=trace)
 
     try:
         if file_type == "REGIMETRIBUTARIOCSV":
-            ecf_layout = check_layout(utf8_file, file_type, ecf_years=ecf_years)
+            ecf_layout = check_layout(utf8_file, file_type, ecf_years=ecf_years, trace=trace)
             if ecf_layout is None:
                 return
             if ecf_layout == "detailed":
