@@ -14,7 +14,7 @@ from config import Config, OutputFormat
 from downloader import RemoteFile
 from main import main
 from processor import process_file
-from tests.expect import Expect, report_text
+from tests.expect import Expect, archive_member, report_text
 
 NAME = "entidades-imunes-e-isentas.zip"
 ENTRY = RemoteFile(NAME, etag='"v1"')
@@ -38,7 +38,7 @@ MEMBERS = {
 def download(url: str, directory: str, filename: str, path: Path, log: object) -> None:
     with zipfile.ZipFile(path, "w") as archive:
         for name, text in MEMBERS.items():
-            archive.writestr(zipfile.ZipInfo(name), text)
+            archive.writestr(archive_member(name), text)
 
 
 @pytest.fixture

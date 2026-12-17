@@ -4,10 +4,18 @@ import json
 from collections.abc import Callable
 from importlib.metadata import version
 from pathlib import Path
+from zipfile import ZipInfo
 
 import msgspec
 
 Expect = Callable[[str, str], None]
+
+
+def archive_member(name: str) -> ZipInfo:
+    """Use Unix ZIP metadata on every platform to keep recorded hashes stable."""
+    member = ZipInfo(name)
+    member.create_system = 3
+    return member
 
 
 def transcript(command: str, status: int, stdout: str, stderr: str) -> str:

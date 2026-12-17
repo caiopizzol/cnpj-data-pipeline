@@ -8,11 +8,11 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import BytesIO
 from pathlib import Path
 from threading import Event, Thread
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from zipfile import ZIP_DEFLATED, ZipFile
 
 import pytest
 
-from tests.expect import Expect
+from tests.expect import Expect, archive_member
 
 
 @pytest.fixture
@@ -65,7 +65,9 @@ def source_server(
                 buffer = BytesIO()
                 with ZipFile(buffer, "w") as archive:
                     for member, csv in archives[self.path].items():
-                        archive.writestr(ZipInfo(member), csv.encode("iso-8859-1"), compress_type=source_compression)
+                        archive.writestr(
+                            archive_member(member), csv.encode("iso-8859-1"), compress_type=source_compression
+                        )
                 self.respond(200, buffer.getvalue(), "application/zip")
 
         def log_message(self, format: str, *args: object) -> None:
