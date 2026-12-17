@@ -13,13 +13,11 @@ Se a tabela `socios` ainda usa o documento do sócio na chave, recrie-a. CPFs ma
 Faça backup e confira as dependências antes de apagar as tabelas. Aponte `DATABASE_URL` para o banco da carga e troque `2026-05` pela competência carregada.
 
 ```bash
-set -e
-export DATABASE_URL="${DATABASE_URL:?Defina DATABASE_URL}"
-psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 --single-transaction \
+psql "${DATABASE_URL:?Defina DATABASE_URL}" -X -v ON_ERROR_STOP=1 --single-transaction \
   -c 'DROP TABLE IF EXISTS socios_clean, socios_detalhe, socios_quality_flags, socios' \
   -f initial.sql \
-  -c "DELETE FROM processed_files WHERE directory = '2026-05' AND filename ILIKE 'Socios%.zip'"
-just run --month 2026-05
+  -c "DELETE FROM processed_files WHERE directory = '2026-05' AND filename ILIKE 'Socios%.zip'" &&
+  DATABASE_URL="$DATABASE_URL" just run --month 2026-05
 ```
 
 Depois da carga, reaplique as [receitas](../recipes/README.md#como-aplicar) que usa.

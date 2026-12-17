@@ -1,6 +1,6 @@
 109 README.md
 22 docs/data-audit.md
 23 docs/post-processing.md
-25 docs/upgrading.md
+23 docs/upgrading.md
 18 recipes/README.md
 12 .agents/skills/verify-cnpj/SKILL.md

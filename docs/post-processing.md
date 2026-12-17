@@ -2,9 +2,9 @@
 
 ## Auditar uma carga mensal
 
-```bash
-just run --month 2026-12 --monthly-report dezembro.json
-```
+Gere o relatório com `just run --month 2026-12 --monthly-report dezembro.json`. Consulte os [exemplos de normalização](../tests/expected/csv/) para comparar entradas e saídas.
+
+No Parquet, confira `cnpj.typed` nos metadados de cada arquivo. O `schemaVersion` do manifesto pode ser igual com e sem `PARQUET_TYPED_OUTPUT`.
 
 Use um caminho exclusivo para o relatório. O arquivo anterior pode ser apagado mesmo que a carga falhe. Para auditar o mês inteiro, use um destino novo. Na retomada, confira `skipped` antes de comparar contagens.
 
