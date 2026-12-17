@@ -31,6 +31,7 @@ class Report(TypedDict):
     status: str
     as_of: str
     archives: dict[str, Archive]
+    unsupported: list[str]
     skipped: list[str]
     keys: dict[str, dict[str, int]]
 
@@ -40,6 +41,7 @@ def source_files() -> dict[str, dict[str, str]]:
     one = '"00000001";"First";"2062";"49";"10,00";"01";""\n'
     other = '"00000002";"Second";"2062";"49";"-1,00";"01";""\n'
     return {
+        "Other.zip": {"notes.txt": "Other release"},
         "Empresas0.zip": {"0.EMPRECSV.csv": one + other},
         "Empresas1.zip": {"1.EMPRECSV.csv": one.replace("First", "Edited") + other},
         "Simples.zip": {"SIMPLESCSV.csv": '"00000001";"S";"20240201";"20241231";"N";"0";""\n'},
@@ -73,6 +75,7 @@ def test_monthly_evidence(
     observed = msgspec.json.decode(path.read_bytes(), type=Report)
     assert observed["version"] == 1 and observed["month"] == "2024-01"
     assert observed["status"] == "loaded" and observed["as_of"] == "2024-01-31"
+    assert observed["unsupported"] == ["Other.zip"]
     assert observed["skipped"] == []
     assert observed["keys"]["empresas"] == {"distinct_keys": 2, "duplicate_rows": 2, "conflicting_keys": 1}
     assert len(observed["archives"]) == 3

@@ -171,7 +171,7 @@ class MonthlyRun:
         report.update(
             status="loaded" if self.members else "unchanged",
             archives={name: {"sha256": hashes[name], "members": members} for name, members in self.members.items()},
-            skipped=sorted(set(files) - self.members.keys()),
+            skipped=sorted(name for name in files if name not in self.members and get_zip_file_type(name) is not None),
             keys=self.keys.summary() if self.keys else {},
         )
 
