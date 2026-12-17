@@ -1,0 +1,25 @@
+{
+  "Cnaes.zip": {
+    "CNAECSV.csv": "\"0111301\";\"Cultivo de café\"\n"
+  },
+  "Empresas0.zip": {
+    "0.EMPRECSV.csv": "\"00000001\";\"Café Brasil\";\"2062\";\"49\";\"1.234,56\";\"01\";\"\"\n"
+  },
+  "Empresas1.zip": {
+    "1.EMPRECSV.csv": "\"00000002\";\"Ação Comércio\";\"2062\";\"49\";\"50,00\";\"03\";\"\"\n"
+  }
+}
+$ cnpj-pipeline --month 2024-01
+exit 0
+--- stdout ---
+
+--- stderr ---
+<time> - INFO - Parquet mode: output to <tmp>/retry
+<time> - INFO - Processing 3 files from 2024-01
+<time> - INFO - Skipping cnaes (already exported)
+<time> - INFO - Skipping empresas (already exported)
+<time> - INFO - Manifest written to <tmp>/retry/manifest.json
+<time> - INFO - Parquet export complete: 3 rows, 0.00 GB
+<time> - INFO - Done!
+
+--- end ---

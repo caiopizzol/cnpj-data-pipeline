@@ -143,20 +143,6 @@ class TestParseArgs:
 class TestMain:
     """Test main pipeline orchestration."""
 
-    @patch("main.Downloader")
-    @patch("main.parse_args")
-    def test_list_mode_never_touches_database(self, mock_args: MagicMock, mock_downloader_cls: MagicMock) -> None:
-        """--list should print months and never create a Database."""
-        mock_args.return_value = MagicMock(list=True, month=None, force=False)
-        mock_downloader = MagicMock(spec_set=Downloader)
-        mock_member(mock_downloader, "get_available_directories").return_value = ["2024-01", "2024-02"]
-        mock_downloader_cls.return_value = mock_downloader
-
-        with patch("database.Database", spec_set=True) as mock_db_cls:
-            main()
-
-            mock_db_cls.assert_not_called()
-
     @patch("database.Database")
     @patch("main.Downloader")
     @patch("main.parse_args")
@@ -1367,51 +1353,6 @@ class TestEcfMode:
         assert args.force is True
         assert args.month is None
         assert args.list is False
-
-    @patch("database.Database", spec_set=True)
-    @patch("main.Downloader", spec_set=True)
-    @patch("main.parse_args")
-    def test_ecf_and_month_combination_exits(
-        self, mock_args: MagicMock, mock_downloader_cls: MagicMock, mock_db_cls: MagicMock, cfg: Config
-    ) -> None:
-        mock_args.return_value = MagicMock(list=False, month="2024-11", force=False, ecf=True)
-
-        with pytest.raises(SystemExit) as exc_info:
-            main(cfg=cfg)
-
-        assert exc_info.value.code == 1
-        mock_downloader_cls.assert_not_called()
-        mock_db_cls.assert_not_called()
-
-    @patch("main.Downloader", spec_set=True)
-    @patch("main.parse_args")
-    def test_ecf_list_mode_prints_only_ecf_zips_without_touching_database(
-        self,
-        mock_args: MagicMock,
-        mock_downloader_cls: MagicMock,
-        cfg: Config,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        mock_args.return_value = MagicMock(list=True, month=None, force=False, ecf=True)
-        mock_downloader = MagicMock(spec_set=Downloader)
-        mock_member(mock_downloader, "get_directory_files").return_value = [
-            "entidades-lucro-real.zip",
-            "entidades-imunes-e-isentas.zip",
-            "outro-arquivo.zip",
-        ]
-        mock_downloader_cls.return_value = mock_downloader
-
-        with patch("database.Database", spec_set=True) as mock_db_cls:
-            main(cfg=cfg)
-            mock_db_cls.assert_not_called()
-
-        mock_downloader_cls.assert_called_once_with(cfg, share_token=cfg.ecf_share_token)
-        mock_member(mock_downloader, "get_directory_files").assert_called_once_with("")
-        output = capsys.readouterr().out
-        assert "Available ECF files:" in output
-        assert "entidades-imunes-e-isentas.zip" in output
-        assert "entidades-lucro-real.zip" in output
-        assert "outro-arquivo.zip" not in output
 
     @pytest.mark.parametrize("workers", [1, 2])
     @pytest.mark.parametrize("strategy", ["upsert", "replace"])

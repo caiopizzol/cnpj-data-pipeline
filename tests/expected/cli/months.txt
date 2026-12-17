@@ -1,0 +1,12 @@
+[
+  "2024-01"
+]
+$ cnpj-pipeline --list
+exit 0
+--- stdout ---
+Available months:
+  2024-01
+
+--- stderr ---
+
+--- end ---

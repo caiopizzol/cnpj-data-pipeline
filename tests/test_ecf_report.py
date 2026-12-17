@@ -1,7 +1,6 @@
 """Exercise the PostgreSQL ECF report through the CLI and real ZIP extraction."""
 
 import hashlib
-import json
 import zipfile
 from collections import Counter
 from collections.abc import Generator, Iterator
@@ -13,8 +12,9 @@ import pytest
 
 from config import Config, OutputFormat
 from downloader import RemoteFile
-from main import ecf_tracking_directory, main
+from main import main
 from processor import process_file
+from tests.expect import Expect, report_text
 
 NAME = "entidades-imunes-e-isentas.zip"
 ENTRY = RemoteFile(NAME, etag='"v1"')
@@ -28,11 +28,17 @@ DETAILED = (
 )
 
 
+MEMBERS = {
+    "data/imunes-e-isentas-2020.csv": DETAILED,
+    "Imunes e Isentas.csv": STANDARD,
+    "Imunes e Isentas.txt": "Notes",
+}
+
+
 def download(url: str, directory: str, filename: str, path: Path, log: object) -> None:
     with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("data/imunes-e-isentas-2020.csv", DETAILED)
-        archive.writestr("Imunes e Isentas.csv", STANDARD)
-        archive.writestr("Imunes e Isentas.txt", "Notes")
+        for name, text in MEMBERS.items():
+            archive.writestr(zipfile.ZipInfo(name), text)
 
 
 @pytest.fixture
@@ -79,7 +85,7 @@ def test_report_cannot_replace_the_active_run_lock(tmp_path: Path, monkeypatch: 
 
 
 @pytest.mark.parametrize("fail_commit", [True, False])
-def test_report_waits_for_commit_and_counts_each_zip_member(report: Path, fail_commit: bool) -> None:
+def test_report_waits_for_commit_and_counts_each_zip_member(report: Path, fail_commit: bool, expect: Expect) -> None:
     attempted = False
 
     @contextmanager
@@ -107,18 +113,8 @@ def test_report_waits_for_commit_and_counts_each_zip_member(report: Path, fail_c
             main(cfg)
             assert attempted
             digest = hashlib.sha256((tmp / f"root.{NAME}").read_bytes()).hexdigest()
-            members = {
-                "imunes-e-isentas-2020.csv": {"years": {"2023": 2, "2024": 1}, "staged_rows": 2},
-                "Imunes e Isentas.csv": {"years": {"2024": 1}, "staged_rows": 1},
-            }
-            assert json.loads(report.read_text()) == {
-                "version": 1,
-                "release": ecf_tracking_directory([ENTRY]),
-                "status": "loaded",
-                "archives": {NAME: {"sha256": digest, "members": members}},
-                "rows": 3,
-                "filings": 6,
-            }
+            assert digest in report.read_text()
+            expect("ecf/multiple-members", report_text(report, {NAME: MEMBERS}))
 
 
 @pytest.mark.parametrize("duplicate", ["listing", "member"])

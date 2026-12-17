@@ -1,7 +1,14 @@
+import re
+from io import StringIO
+from typing import Protocol
+
 import pytest
+from psycopg2.extras import LoggingConnection
 
 from database import Database
 from scripts import data_quality_report
+from tests.expect import Expect, transcript
+from tests.integration.support import apply_recipe
 
 
 class TestDataQualityReportMeasurements:
@@ -52,3 +59,59 @@ class TestDataQualityReportMeasurements:
 
         result = data_quality_report.measure_enriched_orphans(test_db.connect())
         assert result == {"available": False, "rows": []}
+
+
+class QueryLogger(Protocol):
+    def initialize(self, logobj: StringIO) -> None: ...
+
+
+def capture_queries(connection: QueryLogger) -> StringIO:
+    queries = StringIO()
+    connection.initialize(queries)
+    return queries
+
+
+@pytest.mark.parametrize("name,argv", [("default", []), ("sample", ["--sample-pct", "0.5"]), ("full", ["--full"])])
+def test_quality_report(
+    empty_db: Database,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    expect: Expect,
+    name: str,
+    argv: list[str],
+) -> None:
+    setup = "Empty database"
+    if name == "full":
+        setup = """INSERT INTO estabelecimentos (cnpj_basico, cnpj_ordem, cnpj_dv, motivo_situacao_cadastral)
+VALUES ('00000000', '0001', '91', '32'), ('33000167', '0001', '01', '32'),
+       ('00394460', '0058', '87', '32'), ('00000000', '0006', '04', '32'),
+       ('00000000', '0018', '00', '99');
+UPDATE estabelecimentos SET cep = '00000000', uf = 'EX' WHERE cnpj_ordem = '0018';
+UPDATE estabelecimentos SET cep = 'abc' WHERE cnpj_ordem = '0006';
+INSERT INTO empresas (cnpj_basico, capital_social) VALUES ('00000000', 999999999999), ('33000167', NULL);
+INSERT INTO socios (socio_id, cnpj_basico, identificador_de_socio, cnpj_cpf_do_socio,
+                    representante_legal, qualificacao_do_representante_legal)
+VALUES ('00000000-0000-0000-0000-000000000001', '00000000', '2', '***123456**', '***000000**', '00')"""
+        with empty_db.connect().cursor() as cursor:
+            cursor.execute(setup)
+        apply_recipe(empty_db, "reference_domains_enriched")
+        setup += ";\nApply reference_domains_enriched"
+    monkeypatch.setenv("DATABASE_URL", empty_db.database_url)
+    connection = LoggingConnection(empty_db.database_url)
+    queries = capture_queries(connection)
+
+    def connect(dsn: str) -> LoggingConnection:
+        assert dsn == empty_db.database_url
+        return connection
+
+    monkeypatch.setattr(data_quality_report.psycopg2, "connect", connect)
+    status = data_quality_report.main(argv)
+    assert connection.closed
+    samples = re.findall(r"FROM (\w+) TABLESAMPLE BERNOULLI \(([\d.]+)\)", " ".join(queries.getvalue().split()))
+    assert samples == ([] if name == "full" else [("estabelecimentos", "0.5" if argv else "0.1")])
+    assert status == 0
+    streams = capsys.readouterr()
+    stdout = re.sub(r"(?m)^Generated: `\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00`", "Generated: `<UTC>`", streams.out)
+    stdout = stdout.replace("  \n", "<two spaces>\n")
+    command = " ".join(["data_quality_report.py", *argv])
+    expect(f"quality/{name}", setup + "\n" + transcript(command, status, stdout, streams.err))

@@ -1,0 +1,15 @@
+[
+  "entidades-imunes-e-isentas.zip",
+  "entidades-lucro-real.zip",
+  "other.zip"
+]
+$ cnpj-pipeline --ecf --list
+exit 0
+--- stdout ---
+Available ECF files:
+  entidades-imunes-e-isentas.zip
+  entidades-lucro-real.zip
+
+--- stderr ---
+
+--- end ---

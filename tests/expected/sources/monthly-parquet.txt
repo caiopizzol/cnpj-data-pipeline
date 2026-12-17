@@ -1,0 +1,108 @@
+{
+  "Empresas0.zip": {
+    "nested/0.EMPRECSV.csv": "\"00000001\";\"Café\nTest\";\"2062\";\"49\";\"1.234,56\";\"01\";\"\"\n\"00000002\";\"Other\";\"2062\";\"49\";\"-1,20\";\"01\";\"\"\n"
+  },
+  "Empresas1.zip": {
+    "1.EMPRECSV.csv": "\"00000001\";\"Changed\";\"2062\";\"49\";\"1.234,56\";\"01\";\"\"\n\"00000002\";\"Other\";\"2062\";\"49\";\"-1,20\";\"01\";\"\"\n"
+  },
+  "Simples.zip": {
+    "SIMPLESCSV.csv": "\"00000001\";\"S\";\"20240132\";\"20241231\";\"N\";\"00000000\";\"\"\n\"00000002\";\"S\";\"20240301\";\"20250101\";\"N\";\"0\";\"\"\n"
+  }
+}
+{
+  "duplicates": [
+    {
+      "archive": "Empresas0.zip",
+      "group": 1,
+      "member": "nested/0.EMPRECSV.csv",
+      "record": 1,
+      "table": "empresas",
+      "variant": 1
+    },
+    {
+      "archive": "Empresas0.zip",
+      "group": 2,
+      "member": "nested/0.EMPRECSV.csv",
+      "record": 2,
+      "table": "empresas",
+      "variant": 1
+    },
+    {
+      "archive": "Empresas1.zip",
+      "group": 1,
+      "member": "1.EMPRECSV.csv",
+      "record": 1,
+      "table": "empresas",
+      "variant": 2
+    },
+    {
+      "archive": "Empresas1.zip",
+      "group": 2,
+      "member": "1.EMPRECSV.csv",
+      "record": 2,
+      "table": "empresas",
+      "variant": 1
+    }
+  ],
+  "manifest": {
+    "archives": {
+      "Empresas0.zip": "8df85e4c8088b4b8d5b5febcf9f87697fd8ef4bd36fae601b9cd66cdccb90835",
+      "Empresas1.zip": "da6537f0c9bd2f6a929c9776016481e9c2d1836b37c32dbca6747c714d3ed33e",
+      "Simples.zip": "dd085195652e600c147965306b1ff40bc027676edc7aab6d662d7dae72bcb24a"
+    },
+    "output": "parquet",
+    "pipeline": "<installed version>",
+    "release": "2024-01",
+    "status": "completed",
+    "version": 1
+  },
+  "traces": {
+    "1.EMPRECSV.csv": [
+      {
+        "records": [
+          2
+        ],
+        "rule": "capital_social.negative"
+      },
+      {
+        "records": [
+          1
+        ],
+        "rule": "capital_social.normalized"
+      }
+    ],
+    "SIMPLESCSV.csv": [
+      {
+        "first": 1,
+        "last": 2,
+        "rule": "data_opcao_pelo_mei.placeholder"
+      },
+      {
+        "records": [
+          1
+        ],
+        "rule": "data_opcao_pelo_simples.invalid_date"
+      },
+      {
+        "records": [
+          2
+        ],
+        "rule": "data_opcao_pelo_simples.out_of_range"
+      }
+    ],
+    "nested/0.EMPRECSV.csv": [
+      {
+        "records": [
+          2
+        ],
+        "rule": "capital_social.negative"
+      },
+      {
+        "records": [
+          1
+        ],
+        "rule": "capital_social.normalized"
+      }
+    ]
+  }
+}

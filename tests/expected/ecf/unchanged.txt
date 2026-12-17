@@ -1,0 +1,21 @@
+Source files
+{
+  "entidades-imunes-e-isentas.zip": {
+    "Imunes e Isentas.csv": "cnpj|razao_social|cod_scp|dt_ini|dt_fin|forma_trib|cod_tipo_entidade|tipo_entidade|sit_especial|cnae|cod_nat|f0000_ano\n00000003000100||0|0101|0601|IMUNE||||||2025\n00000003000100||0|0602|1231|IMUNE||||||2025\n"
+  },
+  "entidades-lucro-arbitrado.zip": {
+    "Lucro Arbitrado.csv": "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n2024,00000001000100,0,LUCRO REAL/ARBITRADO,3\n"
+  },
+  "entidades-lucro-presumido.zip": {
+    "Lucro Presumido.csv": "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n2023,00000002000100,0,LUCRO PRESUMIDO,1\n"
+  },
+  "entidades-lucro-real.zip": {
+    "Lucro Real.csv": "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n2024,00000001000100,0,LUCRO REAL/ARBITRADO,3\n"
+  }
+}
+Report
+{
+  "release": "regimes-tributarios@bd74fac811d6",
+  "status": "unchanged",
+  "version": 1
+}

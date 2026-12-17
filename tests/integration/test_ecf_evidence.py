@@ -10,17 +10,12 @@ import pytest
 from config import Config
 from database import Database
 from main import main
-
-
-class Archive(TypedDict):
-    sha256: str
-    members: dict[str, object]
+from tests.expect import Expect, report_text
 
 
 class Evidence(TypedDict):
-    status: str
     release: str
-    archives: dict[str, Archive]
+    archives: dict[str, object]
     rows: int
     filings: int
 
@@ -45,6 +40,8 @@ def source_files() -> dict[str, dict[str, str]]:
 
 
 def test_committed_ecf_evidence(
+    expect: Expect,
+    source_files: dict[str, dict[str, str]],
     source_server: tuple[str, Event, list[str]],
     empty_db: Database,
     tmp_path: Path,
@@ -63,11 +60,8 @@ def test_committed_ecf_evidence(
     )
     main(cfg)
     evidence = msgspec.json.decode(report.read_bytes(), type=Evidence)
-    assert evidence["status"] == "loaded"
-    assert len(evidence["archives"]) == 4
+    expect("ecf/loaded", report_text(report, source_files))
     assert set(evidence["archives"]) == empty_db.get_processed_files(evidence["release"])
-    exempt = evidence["archives"]["entidades-imunes-e-isentas.zip"]
-    assert exempt["members"] == {"Imunes e Isentas.csv": {"years": {"2025": 2}, "staged_rows": 1}}
     with empty_db.connect().cursor() as cur:
         cur.execute("SELECT count(*), sum(quantidade_de_escrituracoes) FROM regimes_tributarios")
         assert cur.fetchone() == (evidence["rows"], evidence["filings"]) == (3, 6)
@@ -75,11 +69,7 @@ def test_committed_ecf_evidence(
     downloads.clear()
     main(cfg)
     assert not downloads
-    assert msgspec.json.decode(report.read_bytes(), type=dict[str, object]) == {
-        "version": 1,
-        "release": evidence["release"],
-        "status": "unchanged",
-    }
+    expect("ecf/unchanged", report_text(report, source_files))
 
 
 def test_invalid_filing_total_rolls_back_publication(test_db: Database) -> None:

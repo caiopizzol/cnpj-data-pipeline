@@ -1,0 +1,21 @@
+Source files
+{
+  "Cnaes.zip": {
+    "CNAECSV.csv": "\"0111301\";\"Cultivo de café\"\n"
+  }
+}
+Report
+{
+  "archives": {},
+  "as_of": "2024-01-31",
+  "keys": {},
+  "month": "2024-01",
+  "output": "postgres",
+  "pipeline": "<installed version>",
+  "skipped": [
+    "Cnaes.zip"
+  ],
+  "status": "unchanged",
+  "unsupported": [],
+  "version": 1
+}

@@ -1,0 +1,121 @@
+{
+  "entidades-imunes-e-isentas.zip": {
+    "nested/Imunes e Isentas.csv": "cnpj|razao_social|cod_scp|dt_ini|dt_fin|forma_trib|cod_tipo_entidade|tipo_entidade|sit_especial|cnae|cod_nat|f0000_ano\n00000003000100|Private|0|0101|0601|IMUNE||||||2025\n00000003000100|Private|0|0602|1231|IMUNE||||||2025\n"
+  },
+  "entidades-lucro-arbitrado.zip": {
+    "Lucro Arbitrado.csv": "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n2024,00000001000100,0,REAL,3\n"
+  },
+  "entidades-lucro-presumido.zip": {
+    "Lucro Presumido.csv": "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n2023,00000002000100,0,PRESUMIDO,1\n"
+  },
+  "entidades-lucro-real.zip": {
+    "Lucro Real.csv": "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n2024,00.000.001/0001-00,0,REAL,3\n"
+  }
+}
+{
+  "duplicates": [
+    {
+      "archive": "entidades-imunes-e-isentas.zip",
+      "group": 1,
+      "member": "nested/Imunes e Isentas.csv",
+      "record": 2,
+      "table": "regimes_tributarios",
+      "variant": 1
+    },
+    {
+      "archive": "entidades-imunes-e-isentas.zip",
+      "group": 1,
+      "member": "nested/Imunes e Isentas.csv",
+      "record": 3,
+      "table": "regimes_tributarios",
+      "variant": 1
+    },
+    {
+      "archive": "entidades-lucro-arbitrado.zip",
+      "group": 2,
+      "member": "Lucro Arbitrado.csv",
+      "record": 2,
+      "table": "regimes_tributarios",
+      "variant": 1
+    },
+    {
+      "archive": "entidades-lucro-real.zip",
+      "group": 2,
+      "member": "Lucro Real.csv",
+      "record": 2,
+      "table": "regimes_tributarios",
+      "variant": 1
+    }
+  ],
+  "manifest": {
+    "archives": {
+      "entidades-imunes-e-isentas.zip": "e59caf7631f6601d9024459afe6f932693dc3ee1f61f51b41b14b61a7af4c267",
+      "entidades-lucro-arbitrado.zip": "6fe843b0002d372eca3b44eb0bf6ceb9c8c094964022525ab491b6aab0c73b42",
+      "entidades-lucro-presumido.zip": "2f1587ccc6d6abf03e2219eed3efec7574cf123ff41a40c5cacc169727192f5c",
+      "entidades-lucro-real.zip": "0a2aaf77c10ac15c00579c716497b860da005c4ccbf89a47235c2922d98566b0"
+    },
+    "output": "postgres",
+    "pipeline": "<installed version>",
+    "release": "regimes-tributarios@bd74fac811d6",
+    "status": "completed",
+    "version": 1
+  },
+  "traces": {
+    "Lucro Arbitrado.csv": [],
+    "Lucro Presumido.csv": [],
+    "Lucro Real.csv": [
+      {
+        "first": 2,
+        "last": 2,
+        "rule": "cnpj.normalized"
+      }
+    ],
+    "nested/Imunes e Isentas.csv": [
+      {
+        "first": 2,
+        "last": 3,
+        "rule": "razao_social.projected_out"
+      },
+      {
+        "first": 2,
+        "last": 3,
+        "rule": "dt_ini.projected_out"
+      },
+      {
+        "first": 2,
+        "last": 3,
+        "rule": "dt_fin.projected_out"
+      },
+      {
+        "first": 2,
+        "last": 3,
+        "rule": "cod_tipo_entidade.projected_out"
+      },
+      {
+        "first": 2,
+        "last": 3,
+        "rule": "tipo_entidade.projected_out"
+      },
+      {
+        "first": 2,
+        "last": 3,
+        "rule": "sit_especial.projected_out"
+      },
+      {
+        "first": 2,
+        "last": 3,
+        "rule": "cnae.projected_out"
+      },
+      {
+        "first": 2,
+        "last": 3,
+        "rule": "cod_nat.projected_out"
+      },
+      {
+        "first": 2,
+        "last": 3,
+        "rule": "filing.grouped"
+      }
+    ]
+  }
+}

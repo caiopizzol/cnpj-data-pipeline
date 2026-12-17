@@ -1,0 +1,36 @@
+Source files
+{
+  "entidades-imunes-e-isentas.zip": {
+    "Imunes e Isentas.csv": "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n2024,00000001000100,0,ISENTO,3\n",
+    "Imunes e Isentas.txt": "Notes",
+    "data/imunes-e-isentas-2020.csv": "cnpj|razao_social|cod_scp|dt_ini|dt_fin|forma_trib|cod_tipo_entidade|tipo_entidade|sit_especial|cnae|cod_nat|f0000_ano\n00000002000100||0|||IMUNE||||||2023\n00000002000100||0|||IMUNE||||||2023\n00000002000100||0|||IMUNE||||||2024\n"
+  }
+}
+Report
+{
+  "archives": {
+    "entidades-imunes-e-isentas.zip": {
+      "members": {
+        "Imunes e Isentas.csv": {
+          "staged_rows": 1,
+          "years": {
+            "2024": 1
+          }
+        },
+        "imunes-e-isentas-2020.csv": {
+          "staged_rows": 2,
+          "years": {
+            "2023": 2,
+            "2024": 1
+          }
+        }
+      },
+      "sha256": "de66d8b88b02a423511f285a3f13626a817f0fa31687cb9b439a2545b439e948"
+    }
+  },
+  "filings": 6,
+  "release": "regimes-tributarios@19b5a74e7964",
+  "rows": 3,
+  "status": "loaded",
+  "version": 1
+}

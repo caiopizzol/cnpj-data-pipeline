@@ -4,6 +4,9 @@ import csv
 import gzip
 import hashlib
 import io
+import re
+from datetime import datetime
+from importlib.metadata import version
 from pathlib import Path
 from threading import Event
 from typing import TypedDict
@@ -16,6 +19,8 @@ import pytest
 from config import Config, OutputFormat
 from database import Database
 from main import main
+from parquet_writer import Manifest as ParquetManifest
+from tests.expect import Expect, pretty
 
 
 class Manifest(TypedDict):
@@ -53,6 +58,34 @@ def duplicates(path: Path) -> list[Locator]:
         return [msgspec.json.decode(line, type=Locator) for line in stream]
 
 
+def source_output(run: Path, locations: list[Locator], files: dict[str, dict[str, str]]) -> str:
+    meta = msgspec.json.decode((run / "manifest.json").read_bytes(), type=dict[str, object])
+    assert meta["pipeline"] == version("cnpj-data-pipeline")
+    meta["pipeline"] = "<installed version>"
+    groups: dict[int, int] = {}
+    variants: dict[int, dict[int, int]] = {}
+    normalized: list[Locator] = []
+    for item in sorted(locations, key=lambda row: (row["archive"], row["member"], row["record"])):
+        group = groups.setdefault(item["group"], len(groups) + 1)
+        labels = variants.setdefault(group, {})
+        variant = labels.setdefault(item["variant"], len(labels) + 1)
+        normalized.append({**item, "group": group, "variant": variant})
+    return pretty(files) + pretty({"manifest": meta, "traces": traces(run), "duplicates": normalized})
+
+
+def parquet_manifest(path: Path) -> str:
+    data = path.read_bytes()
+    saved = msgspec.json.decode(data, type=ParquetManifest)
+    assert saved["pipelineVersion"] == version("cnpj-data-pipeline")
+    datetime.strptime(saved["exportedAt"], "%Y-%m-%dT%H:%M:%SZ")
+    for table in saved["tables"].values():
+        assert table["sizeBytes"] == (path.parent / table["file"]).stat().st_size
+    assert saved["totals"]["sizeBytes"] == sum(table["sizeBytes"] for table in saved["tables"].values())
+    report = msgspec.json.decode(data, type=dict[str, object])
+    report.update(pipelineVersion="<installed version>", exportedAt="<UTC>")
+    return re.sub(r'("sizeBytes": )\d+', r'\1"<verified bytes>"', pretty(report))
+
+
 MONTHLY = {
     "Empresas0.zip": {
         "nested/0.EMPRECSV.csv": (
@@ -74,6 +107,7 @@ MONTHLY = {
 @pytest.mark.parametrize("source_files", [MONTHLY])
 @pytest.mark.parametrize("output", ["postgres", "parquet"])
 def test_archive_recovery_and_resume(
+    expect: Expect,
     source_server: tuple[str, Event, list[str]],
     empty_db: Database,
     tmp_path: Path,
@@ -112,21 +146,17 @@ def test_archive_recovery_and_resume(
             for name, content in MONTHLY[archive].items():
                 assert original.read(name) == content.encode("latin1")
     by_member = traces(run)
-    capital = by_member["nested/0.EMPRECSV.csv"]
-    assert {"rule": "capital_social.negative", "records": [2]} in capital
-    assert {"rule": "capital_social.normalized", "records": [1]} in capital
     with ZipFile(root / (meta["archives"]["Empresas0.zip"] + ".zip")) as original:
         with original.open("nested/0.EMPRECSV.csv") as stream:
             rows = list(csv.reader(io.TextIOWrapper(stream, encoding="latin1", newline=""), delimiter=";"))
     assert rows[1][4] == "-1,20"
     assert "00000001" not in str(by_member) and "Café" not in str(by_member)
-    dates = by_member["SIMPLESCSV.csv"]
-    assert {"rule": "data_opcao_pelo_simples.invalid_date", "records": [1]} in dates
-    assert {"rule": "data_opcao_pelo_simples.out_of_range", "records": [2]} in dates
-    assert {"rule": "data_opcao_pelo_mei.placeholder", "first": 1, "last": 2} in dates
-    assert "data_exclusao_do_simples" not in str(dates)
+    assert "data_exclusao_do_simples" not in str(by_member["SIMPLESCSV.csv"])
+    if output == "parquet":
+        expect("manifests/monthly", pretty(MONTHLY) + parquet_manifest(tmp_path / "parquet/manifest.json"))
 
     locations = duplicates(run)
+    expect(f"sources/monthly-{output}", source_output(run, locations, MONTHLY))
     assert len(locations) == 4 and {item["table"] for item in locations} == {"empresas"}
     assert len({item["group"] for item in locations}) == 2
     for n in (1, 2):
@@ -166,6 +196,7 @@ ECF = {
 @pytest.mark.parametrize("source_files", [ECF])
 @pytest.mark.parametrize("output", ["postgres", "parquet"])
 def test_detailed_and_overlapping_ecf_sources_remain_distinct(
+    expect: Expect,
     source_server: tuple[str, Event, list[str]],
     empty_db: Database,
     tmp_path: Path,
@@ -193,13 +224,11 @@ def test_detailed_and_overlapping_ecf_sources_remain_distinct(
     assert meta["status"] == "completed" and set(meta["archives"]) == set(ECF)
     assert meta["release"].startswith("regimes-tributarios@")
     records = traces(run)
-    assert len(records) == 4
-    assert {"rule": "cnpj.normalized", "first": 2, "last": 2} in records["Lucro Real.csv"]
-    detail = records["nested/Imunes e Isentas.csv"]
     assert "Private" not in str(records)
-    assert {"rule": "dt_ini.projected_out", "first": 2, "last": 3} in detail
-    assert {"rule": "filing.grouped", "first": 2, "last": 3} in detail
     locations = duplicates(run)
+    expect(f"sources/ecf-{output}", source_output(run, locations, ECF))
+    if output == "parquet":
+        expect("manifests/ecf", pretty(ECF) + parquet_manifest(tmp_path / "out/manifest-ecf.json"))
     assert len(locations) == 4 and {item["table"] for item in locations} == {"regimes_tributarios"}
     groups = {item["group"] for item in locations}
     assert len(groups) == 2 and all(item["variant"] == 1 for item in locations)

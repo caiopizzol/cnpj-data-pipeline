@@ -1,0 +1,34 @@
+Source files
+{
+  "Empresas0.zip": {
+    "0.EMPRECSV.csv": "\"00000001\";\"First\";\"2062\";\"49\";\"10,00\";\"01\";\"\"\n\"00000002\";\"Second\";\"2062\";\"49\";\"-1,00\";\"01\";\"\"\n"
+  },
+  "Empresas1.zip": {
+    "1.EMPRECSV.csv": "\"00000001\";\"Edited\";\"2062\";\"49\";\"10,00\";\"01\";\"\"\n\"00000002\";\"Second\";\"2062\";\"49\";\"-1,00\";\"01\";\"\"\n"
+  },
+  "Other.zip": {
+    "notes.txt": "Other release"
+  },
+  "Simples.zip": {
+    "SIMPLESCSV.csv": "\"00000001\";\"S\";\"20240201\";\"20241231\";\"N\";\"0\";\"\"\n"
+  }
+}
+Report
+{
+  "archives": {},
+  "as_of": "2024-01-31",
+  "keys": {},
+  "month": "2024-01",
+  "output": "parquet",
+  "pipeline": "<installed version>",
+  "skipped": [
+    "Empresas0.zip",
+    "Empresas1.zip",
+    "Simples.zip"
+  ],
+  "status": "unchanged",
+  "unsupported": [
+    "Other.zip"
+  ],
+  "version": 1
+}

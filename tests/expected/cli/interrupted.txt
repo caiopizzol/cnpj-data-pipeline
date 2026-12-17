@@ -1,0 +1,30 @@
+{
+  "Cnaes.zip": {
+    "CNAECSV.csv": "\"0111301\";\"Cultivo de café\"\n"
+  },
+  "Empresas0.zip": {
+    "0.EMPRECSV.csv": "\"00000001\";\"Café Brasil\";\"2062\";\"49\";\"1.234,56\";\"01\";\"\"\n"
+  },
+  "Empresas1.zip": {
+    "1.EMPRECSV.csv": "\"00000002\";\"Ação Comércio\";\"2062\";\"49\";\"50,00\";\"03\";\"\"\n"
+  }
+}
+$ cnpj-pipeline --month 2024-01
+exit 1
+--- stdout ---
+
+--- stderr ---
+<time> - INFO - Parquet mode: output to <tmp>/retry
+<time> - INFO - Processing 3 files from 2024-01
+<time> - INFO - Processing 1 files (cnaes)...
+<time> - INFO - Downloading Cnaes.zip...
+<time> - INFO -   CNAECSV.csv: 1 rows
+<time> - INFO -   cnaes: flushed → cnaes.parquet
+<time> - INFO - Processing 2 files (empresas)...
+<time> - INFO - Downloading Empresas0.zip...
+<time> - INFO -   0.EMPRECSV.csv: 1 rows
+<time> - INFO - Downloading Empresas1.zip...
+<time> - WARNING - Download attempt failed: 503 Server Error: Second shard unavailable for url: <server>/2024-01/Empresas1.zip
+<time> - ERROR - Failed: 503 Server Error: Second shard unavailable for url: <server>/2024-01/Empresas1.zip
+
+--- end ---

@@ -1,0 +1,69 @@
+Source files
+{
+  "entidades-imunes-e-isentas.zip": {
+    "Imunes e Isentas.csv": "cnpj|razao_social|cod_scp|dt_ini|dt_fin|forma_trib|cod_tipo_entidade|tipo_entidade|sit_especial|cnae|cod_nat|f0000_ano\n00000003000100||0|0101|0601|IMUNE||||||2025\n00000003000100||0|0602|1231|IMUNE||||||2025\n"
+  },
+  "entidades-lucro-arbitrado.zip": {
+    "Lucro Arbitrado.csv": "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n2024,00000001000100,0,LUCRO REAL/ARBITRADO,3\n"
+  },
+  "entidades-lucro-presumido.zip": {
+    "Lucro Presumido.csv": "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n2023,00000002000100,0,LUCRO PRESUMIDO,1\n"
+  },
+  "entidades-lucro-real.zip": {
+    "Lucro Real.csv": "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n2024,00000001000100,0,LUCRO REAL/ARBITRADO,3\n"
+  }
+}
+Report
+{
+  "archives": {
+    "entidades-imunes-e-isentas.zip": {
+      "members": {
+        "Imunes e Isentas.csv": {
+          "staged_rows": 1,
+          "years": {
+            "2025": 2
+          }
+        }
+      },
+      "sha256": "93b0a62f886fda80bc795dac443cdb8a82a7e9eeb20a53e6ac0452b2f535edbb"
+    },
+    "entidades-lucro-arbitrado.zip": {
+      "members": {
+        "Lucro Arbitrado.csv": {
+          "staged_rows": 1,
+          "years": {
+            "2024": 1
+          }
+        }
+      },
+      "sha256": "314afcad58f81510863f8fa40c43ed7049c644e80d2de7db24195852941c8491"
+    },
+    "entidades-lucro-presumido.zip": {
+      "members": {
+        "Lucro Presumido.csv": {
+          "staged_rows": 1,
+          "years": {
+            "2023": 1
+          }
+        }
+      },
+      "sha256": "4101fd6a32545dd37a8a86074ffb52833fb231b0457becb53629b72bcf4b401b"
+    },
+    "entidades-lucro-real.zip": {
+      "members": {
+        "Lucro Real.csv": {
+          "staged_rows": 1,
+          "years": {
+            "2024": 1
+          }
+        }
+      },
+      "sha256": "7b499b18599fe1b317fad3b9b20a606a93eb1ba0962b683a419a16c5472451ba"
+    }
+  },
+  "filings": 6,
+  "release": "regimes-tributarios@bd74fac811d6",
+  "rows": 3,
+  "status": "loaded",
+  "version": 1
+}

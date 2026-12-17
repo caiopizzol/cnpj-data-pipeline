@@ -1,0 +1,32 @@
+{
+  "entidades-imunes-e-isentas.zip": {
+    "nested/Imunes e Isentas.csv": "cnpj|razao_social|cod_scp|dt_ini|dt_fin|forma_trib|cod_tipo_entidade|tipo_entidade|sit_especial|cnae|cod_nat|f0000_ano\n00000003000100|Private|0|0101|0601|IMUNE||||||2025\n00000003000100|Private|0|0602|1231|IMUNE||||||2025\n"
+  },
+  "entidades-lucro-arbitrado.zip": {
+    "Lucro Arbitrado.csv": "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n2024,00000001000100,0,REAL,3\n"
+  },
+  "entidades-lucro-presumido.zip": {
+    "Lucro Presumido.csv": "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n2023,00000002000100,0,PRESUMIDO,1\n"
+  },
+  "entidades-lucro-real.zip": {
+    "Lucro Real.csv": "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n2024,00.000.001/0001-00,0,REAL,3\n"
+  }
+}
+{
+  "exportedAt": "<UTC>",
+  "pipelineVersion": "<installed version>",
+  "schemaVersion": "2",
+  "sourceMonth": "regimes-tributarios@bd74fac811d6",
+  "tables": {
+    "regimes_tributarios": {
+      "file": "regimes_tributarios.parquet",
+      "rows": 3,
+      "sizeBytes": "<verified bytes>"
+    }
+  },
+  "totals": {
+    "files": 1,
+    "rows": 3,
+    "sizeBytes": "<verified bytes>"
+  }
+}
