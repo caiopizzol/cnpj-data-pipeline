@@ -30,8 +30,8 @@ cfg = Config(**json.loads(config))
 sys.argv = ['cnpj-pipeline', '--month', '2024-01']
 original = main.process_file
 
-def interrupted(path, batch_size):
-    for batch in original(path, batch_size):
+def interrupted(path, batch_size, **options):
+    for batch in original(path, batch_size, **options):
         yield batch
         if interrupt == 'yes' and path.name == '1.SOCIOCSV.csv':
             # The yielded batch has committed. Let the other worker finish shard 0.

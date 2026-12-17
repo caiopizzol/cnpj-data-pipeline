@@ -6,29 +6,29 @@ Esta página define o que o pipeline faz, o que ele não faz, e onde entram as r
 
 ## Princípios
 
-1. **A saída padrão é fiel à fonte.** As tabelas seguem o layout dos arquivos CSV da Receita Federal. Nomes de colunas, granularidade e códigos acompanham o [layout oficial](https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf).
+1. **A fonte é a entrega original.** A carga segue o [layout mensal](https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf). A raiz identifica a empresa e o CNPJ completo identifica o estabelecimento. A ECF tem versão independente. Ela agrupa declarações por ano, CNPJ, SCP e forma de tributação e remove repetições exatas entre arquivos. O relatório `--ecf-report` documenta essa redução no PostgreSQL.
 
-2. **Normalização no núcleo só corrige forma e paridade.** Conversão de encoding (ISO-8859-1 → UTF-8), `0`/`00000000` → null em datas, vírgula decimal em `capital_social`, validação de UF, validação de datas impossíveis e padding de código de país. Isso existe para que os arquivos sejam carregáveis em formatos previsíveis: PostgreSQL com tipos e Parquet com tipos quando `PARQUET_TYPED_OUTPUT=true`.
+2. **A saída é normalizada.** Datas inválidas, anteriores a 1900 ou posteriores ao último dia da competência viram nulo, exceto exclusões futuras do Simples e MEI. Capital negativo vira nulo. O identificador ausente de sócio recebe catorze zeros. Para recuperar valores originais, use `KEEP_DOWNLOADED_FILES=true` e arquive os ZIPs com acesso e retenção controlados. Confira os hashes antes de reprocessar.
 
 3. **Tabelas derivadas vivem como receitas SQL.** Denormalizações como `empresa_detalhe`, tabelas de busca por prefixo e agregações por UF/CNAE não fazem parte da carga padrão. Quando fizerem sentido para mais de um consumidor, entram como arquivos SQL em `recipes/`, aplicados manualmente.
 
 4. **Receitas são opcionais e legíveis.** O usuário abre o `.sql`, lê o que ele faz, copia, modifica ou ignora. Não há código Python escondido criando tabelas derivadas.
 
-5. **Se um runner de receitas for adicionado no futuro, ele executa os arquivos SQL.** A lógica continua nas receitas. O runner seria apenas conveniência, não uma segunda implementação em Python.
+## Auditar uma carga mensal
 
-## Por que essa separação
+Use `just run --month 2026-12 --monthly-report dezembro.json` com PostgreSQL ou Parquet. Escolha um arquivo de saída exclusivo. A execução remove o relatório anterior ao iniciar e publica o novo JSON após sucesso. O relatório não substitui o controle de retomada. Em caso de falha, as tabelas já concluídas podem permanecer no destino.
 
-O valor do projeto open-source é carregar os dados da Receita Federal de forma previsível. Consumidores variam: PostgreSQL, BigQuery, Snowflake, ClickHouse, DuckDB sobre Parquet, pipelines de ML. Cada um tem necessidades diferentes de denormalização.
+Confira `month`, `pipeline`, `as_of` e `archives`. Cada ZIP traz SHA-256 e contagens por membro. Em `changes`, cada chave combina campo e regra, como `cep.padded`, `capital_social.negative` e `data_inicio_atividade.invalid_date`. Alertas `invalid_format` podem manter o valor. Uma linha pode gerar vários sinais. O relatório omite contagens zero e valores individuais.
 
-Embutir uma única visão "curada" no pipeline faria todos os consumidores pagarem o custo de tabelas que talvez não usem. Receitas resolvem isso: o usuário escolhe o que aplicar, e a lógica fica explícita.
+Em `keys`, `duplicate_rows` conta linhas além da primeira por chave. `conflicting_keys` conta chaves com valores normalizados divergentes antes da escrita. O PostgreSQL mantém uma linha por chave e o Parquet mensal mantém repetições. Revise conflitos antes de comparar os destinos. Para auditar todas as entradas, use destinos novos. A retomada mede só os arquivos lidos nesta execução e lista os outros em `skipped`. Com `unchanged`, nenhum foi relido.
+
+A auditoria opcional ordena resumos criptográficos temporários em `TMPDIR`. Reserve até 64 bytes por linha além do espaço da carga. Os resumos usam uma chave aleatória por execução.
 
 ## O que entra no núcleo do pipeline
 
-Uma mudança entra no núcleo quando passa neste teste:
-
 > Um consumidor PostgreSQL, um consumidor Parquet e um consumidor de pipeline de ML querem essa transformação? Existe algum caso razoável para manter a forma original?
 
-Se a resposta for "sim" para a primeira pergunta e "não" para a segunda, a mudança pode entrar no núcleo. Casos atuais:
+Se as respostas forem sim e não, respectivamente, a mudança pode entrar no núcleo. Exemplos atuais
 
 - Conversão de encoding
 - Limpeza de placeholders de data (`0` → null)

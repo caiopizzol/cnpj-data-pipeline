@@ -160,8 +160,8 @@ class Downloader:
         self.auth = (share_token if share_token is not None else config.share_token, "")
         self.force_download = force_download
         self.archive_sha256: dict[str, str] | None = None
-        self._ecf_members: set[str] = set()
-        self._ecf_member_lock = Lock()
+        self._reported_members: set[str] = set()
+        self._member_lock = Lock()
         self._remote_versions: dict[tuple[str, str], str] = {}
         self._owned_paths: set[Path] = set()
         self._adaptive = AdaptiveDownloadConcurrency(config.download_workers, config.stall_degrade_threshold)
@@ -358,13 +358,14 @@ class Downloader:
                     is_ecf_member = member_type == "REGIMETRIBUTARIOCSV"
                     if is_ecf and member_path.suffix.lower() == ".csv" and not is_ecf_member:
                         raise ValueError(f"Unrecognized ECF CSV in {filename}: {member}")
-                    if self.archive_sha256 is not None and is_ecf:
-                        if member_path.suffix.lower() != ".csv":
+                    if self.archive_sha256 is not None and member_type and is_ecf == is_ecf_member:
+                        if is_ecf and member_path.suffix.lower() != ".csv":
                             continue
-                        with self._ecf_member_lock:
-                            if member_path.name in self._ecf_members:
-                                raise ValueError(f"Duplicate ECF CSV name in {filename}: {member_path.name}")
-                            self._ecf_members.add(member_path.name)
+                        with self._member_lock:
+                            if member_path.name in self._reported_members:
+                                kind = "ECF CSV" if is_ecf else "monthly CSV"
+                                raise ValueError(f"Duplicate {kind} name in {filename}: {member_path.name}")
+                            self._reported_members.add(member_path.name)
                     if is_ecf != is_ecf_member:
                         continue
                     if archive_type and member_type and member_type != archive_type:

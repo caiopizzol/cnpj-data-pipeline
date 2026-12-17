@@ -155,6 +155,13 @@ class TestWriteManifest:
         monkeypatch.setattr("parquet_writer.__file__", str(tmp_path / "parquet_writer.py"))
         if metadata is not None:
             (tmp_path / "pyproject.toml").write_text(metadata)
+        else:
+            from importlib.metadata import PackageNotFoundError
+
+            def missing_distribution(name: str) -> str:
+                raise PackageNotFoundError(name)
+
+            monkeypatch.setattr("parquet_writer.distribution_version", missing_distribution)
         writer.close()
         assert writer.write_manifest()["pipelineVersion"] == expected
 
