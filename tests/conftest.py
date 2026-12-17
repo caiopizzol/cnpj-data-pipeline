@@ -108,7 +108,6 @@ def expect(pytestconfig: pytest.Config) -> Expect:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(actual, encoding="utf-8")
             written.add(path)
-            return
         if not path.is_file():
             pytest.fail(f"Missing {path.name}. Run locally with --record-expects and review the recording.")
         expected = path.read_text(encoding="utf-8")
