@@ -1,0 +1,13 @@
+Input
+ano (String) = [" 2024 ", "2023", "2022", "2021"]
+cnpj (String) = ["00.000.049/0001-44", "12.abc.678/0001-99", "00.394.460/0058-87", "11.222.333/0001-81"]
+cnpj_da_scp (String) = ["0", null, "3477793000122", "00.394.460/0058-87"]
+forma_de_tributacao (String) = [" LUCRO REAL ", "LUCRO PRESUMIDO", "LUCRO ARBITRADO", "ISENTO DO IRPJ"]
+quantidade_de_escrituracoes (String) = [" 1 ", "2", "1", "1"]
+Output
+ano (String) = ["2024", "2023", "2022", "2021"]
+cnpj (String) = ["00000049000144", "12ABC678000199", "00394460005887", "11222333000181"]
+cnpj_basico (String) = ["00000049", "12ABC678", "00394460", "11222333"]
+cnpj_da_scp (String) = ["0", "0", "03477793000122", "00394460005887"]
+forma_de_tributacao (String) = ["LUCRO REAL", "LUCRO PRESUMIDO", "LUCRO ARBITRADO", "ISENTO DO IRPJ"]
+quantidade_de_escrituracoes (String) = ["1", "2", "1", "1"]

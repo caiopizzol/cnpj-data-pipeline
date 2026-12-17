@@ -1,0 +1,13 @@
+regimes_tributarios
+Lucro Presumido 2024.csv (utf-8)
+ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes
+2024,00.000.049/0001-44,0,LUCRO PRESUMIDO,1
+2024,00.394.460/0058-87,3477793000122,LUCRO PRESUMIDO,2
+
+strings
+ano (String) = ["2024", "2024"]
+cnpj (String) = ["00000049000144", "00394460005887"]
+cnpj_basico (String) = ["00000049", "00394460"]
+cnpj_da_scp (String) = ["0", "03477793000122"]
+forma_de_tributacao (String) = ["LUCRO PRESUMIDO", "LUCRO PRESUMIDO"]
+quantidade_de_escrituracoes (String) = ["1", "2"]

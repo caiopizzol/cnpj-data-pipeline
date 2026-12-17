@@ -1,0 +1,37 @@
+INSERT INTO naturezas_juridicas (codigo, descricao) VALUES ('2062', 'Sociedade Empresária Limitada');
+INSERT INTO empresas (cnpj_basico, razao_social, natureza_juridica, qualificacao_responsavel, capital_social, porte)
+VALUES ('99000001', 'EMPRESA TESTE MOTIVO 32 LTDA', '2062', '05', 1000, '01'),
+       ('99000002', 'EMPRESA TESTE PAIS 150 LTDA', '2062', '36', 999999999999, '00'),
+       ('99000005', 'EMPRESA TESTE PORTE 07 SITUACAO 07 LTDA', NULL, NULL, NULL, '07');
+INSERT INTO dados_simples (cnpj_basico, opcao_pelo_simples, opcao_pelo_mei, data_exclusao_do_mei)
+VALUES ('99000001', 'S', 'N', '2024-12-31'), ('13113070', 'S', 'S', NULL);
+INSERT INTO regimes_tributarios (ano, cnpj, cnpj_basico, cnpj_da_scp, forma_de_tributacao,
+    quantidade_de_escrituracoes)
+VALUES (2024, '99000001000100', '99000001', '0', 'LUCRO REAL', 1),
+       (2024, '99000001000100', '99000001', '03477793000122', 'LUCRO REAL', 2),
+       (2025, '99000002000100', '99000002', '0', 'IMUNE DE IRPJ', 2),
+       (2024, '99000005000100', '99000005', '0', 'LUCRO REAL', 1),
+       (2024, '13113070000100', '13113070', '0', 'LUCRO REAL', 1),
+       (2024, '88888888000100', '88888888', '0', 'LUCRO REAL', 1);
+Apply reference_domain_labels
+Apply regimes_tributarios_detalhe
+
+regimes_tributarios_detalhe (6 rows)
+ano (integer) = [2024, 2024, 2024, 2024, 2024, 2025]
+cnpj (character varying) = ["13113070000100", "88888888000100", "99000001000100", "99000001000100", "99000005000100", "99000002000100"]
+cnpj_basico (character varying) = ["13113070", "88888888", "99000001", "99000001", "99000005", "99000002"]
+cnpj_da_scp (character varying) = ["0", "0", "0", "03477793000122", "0", "0"]
+forma_de_tributacao (text) = ["LUCRO REAL", "LUCRO REAL", "LUCRO REAL", "LUCRO REAL", "LUCRO REAL", "IMUNE DE IRPJ"]
+quantidade_de_escrituracoes (integer) = [1, 1, 1, 2, 1, 2]
+razao_social (text) = [null, null, "EMPRESA TESTE MOTIVO 32 LTDA", "EMPRESA TESTE MOTIVO 32 LTDA", "EMPRESA TESTE PORTE 07 SITUACAO 07 LTDA", "EMPRESA TESTE PAIS 150 LTDA"]
+natureza_juridica (character varying) = [null, null, "2062", "2062", null, "2062"]
+natureza_juridica_descricao (text) = [null, null, "Sociedade Empresária Limitada", "Sociedade Empresária Limitada", null, "Sociedade Empresária Limitada"]
+capital_social (double precision) = [null, null, 1000.0, 1000.0, null, 999999999999.0]
+porte (character varying) = [null, null, "01", "01", "07", "00"]
+porte_descricao (text) = [null, null, "Microempresa", "Microempresa", null, "NÃO INFORMADO"]
+opcao_pelo_simples (character varying) = ["S", null, "S", "S", null, null]
+data_opcao_pelo_simples (date) = [null, null, null, null, null, null]
+data_exclusao_do_simples (date) = [null, null, null, null, null, null]
+opcao_pelo_mei (character varying) = ["S", null, "N", "N", null, null]
+data_opcao_pelo_mei (date) = [null, null, null, null, null, null]
+data_exclusao_do_mei (date) = [null, null, "2024-12-31", "2024-12-31", null, null]

@@ -1,0 +1,31 @@
+INSERT INTO motivos (codigo, descricao) VALUES ('00', 'Sem motivo');
+INSERT INTO paises (codigo, descricao) VALUES ('076', 'Brasil');
+INSERT INTO qualificacoes_socios (codigo, descricao) VALUES ('05', 'Administrador');
+INSERT INTO naturezas_juridicas (codigo, descricao) VALUES ('2062', 'Sociedade Empresária Limitada');
+INSERT INTO empresas (cnpj_basico, razao_social, natureza_juridica, qualificacao_responsavel, capital_social, porte)
+VALUES ('99000001', 'EMPRESA TESTE MOTIVO 32 LTDA', '2062', '05', 1000, '01'),
+       ('99000002', 'EMPRESA TESTE PAIS 150 LTDA', '2062', '36', 999999999999, '00'),
+       ('99000005', 'EMPRESA TESTE PORTE 07 SITUACAO 07 LTDA', NULL, NULL, NULL, '07');
+INSERT INTO dados_simples (cnpj_basico, opcao_pelo_simples, opcao_pelo_mei, data_exclusao_do_mei)
+VALUES ('99000001', 'S', 'N', '2024-12-31'), ('13113070', 'S', 'S', NULL);
+INSERT INTO estabelecimentos (cnpj_basico, cnpj_ordem, cnpj_dv, identificador_matriz_filial,
+    situacao_cadastral, motivo_situacao_cadastral, pais, cep, uf, cnae_fiscal_secundaria)
+VALUES ('99000001', '0001', '00', 1, '02', '32', '076', '01001000', 'SP', ' 0111301,,0111301, 9999999 '),
+       ('99000001', '0002', '01', 2, '05', '00', '994', '00000000', 'EX', NULL),
+       ('99000002', '0001', '00', 1, '02', NULL, '150', NULL, 'EX', ' '),
+       ('99000005', '0001', '00', 3, '07', '99', '008', 'abc', 'SP', NULL);
+Apply reference_domains_enriched
+Apply data_quality_flags
+
+data_quality_flags (4 rows)
+cnpj_basico (character varying) = ["99000001", "99000001", "99000002", "99000005"]
+cnpj_ordem (character varying) = ["0001", "0002", "0001", "0001"]
+cnpj_dv (character varying) = ["00", "01", "00", "00"]
+cnpj (text) = ["99000001000100", "99000001000201", "99000002000100", "99000005000100"]
+cep_status (text) = ["valid_shape", "zero_sentinel", "missing", "malformed"]
+is_exterior (boolean) = [false, true, true, false]
+pais_lookup_missing (boolean) = [false, true, true, true]
+motivo_lookup_missing (boolean) = [true, false, false, true]
+pais_enriched_lookup_missing (boolean) = [false, false, false, true]
+motivo_enriched_lookup_missing (boolean) = [false, false, false, true]
+capital_social_is_suspicious_sentinel (boolean) = [false, false, true, null]

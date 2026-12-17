@@ -1,0 +1,13 @@
+INSERT INTO estabelecimentos (cnpj_basico, cnpj_ordem, cnpj_dv, identificador_matriz_filial,
+    situacao_cadastral, motivo_situacao_cadastral, pais, cep, uf, cnae_fiscal_secundaria)
+VALUES ('99000001', '0001', '00', 1, '02', '32', '076', '01001000', 'SP', ' 0111301,,0111301, 9999999 '),
+       ('99000001', '0002', '01', 2, '05', '00', '994', '00000000', 'EX', NULL),
+       ('99000002', '0001', '00', 1, '02', NULL, '150', NULL, 'EX', ' '),
+       ('99000005', '0001', '00', 3, '07', '99', '008', 'abc', 'SP', NULL);
+Apply cnae_secundaria_exploded
+
+cnae_secundaria_exploded (3 rows)
+cnpj_basico (character varying), cnpj_ordem (character varying), cnpj_dv (character varying), cnpj (text), cnae_codigo (text)
+["99000001", "0001", "00", "99000001000100", "0111301"]
+["99000001", "0001", "00", "99000001000100", "0111301"]
+["99000001", "0001", "00", "99000001000100", "9999999"]

@@ -1,0 +1,22 @@
+{
+  "Cnaes.zip": {
+    "CNAECSV.csv": "\"0111301\";\"Cultivo de café\"\n"
+  },
+  "Empresas0.zip": {
+    "0.EMPRECSV.csv": "\"00000001\";\"Café Brasil\";\"2062\";\"49\";\"1.234,56\";\"01\";\"\"\n"
+  },
+  "Empresas1.zip": {
+    "1.EMPRECSV.csv": "\"00000002\";\"Ação Comércio\";\"2062\";\"49\";\"50,00\";\"03\";\"\"\n"
+  }
+}
+cnaes
+codigo (String) = ["0111301"]
+descricao (String) = ["Cultivo de café"]
+empresas
+cnpj_basico (String) = ["00000001", "00000002"]
+razao_social (String) = ["Café Brasil", "Ação Comércio"]
+natureza_juridica (String) = ["2062", "2062"]
+qualificacao_responsavel (String) = ["49", "49"]
+capital_social (Float64) = [1234.56, 50.0]
+porte (String) = ["01", "03"]
+ente_federativo_responsavel (String) = [null, null]

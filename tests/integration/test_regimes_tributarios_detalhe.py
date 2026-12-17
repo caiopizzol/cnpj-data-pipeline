@@ -38,24 +38,6 @@ class TestRecipeRegimesTributariosDetalhe:
             """)
             assert cur.fetchall() == [], "regimes_tributarios_detalhe has duplicate primary keys"
 
-    def test_joins_empresas_and_reference_descriptions(self, test_db: Database) -> None:
-        """Matched companies resolve razao_social, natureza_juridica_descricao, and porte_descricao."""
-        with test_db.connect().cursor() as cur:
-            cur.execute("""
-                SELECT ano, cnpj_da_scp, forma_de_tributacao, quantidade_de_escrituracoes,
-                       razao_social, natureza_juridica, natureza_juridica_descricao, porte, porte_descricao
-                FROM regimes_tributarios_detalhe
-                WHERE cnpj_basico = '99000001'
-                ORDER BY cnpj_da_scp
-            """)
-            rows = cur.fetchall()
-
-        company = ("EMPRESA TESTE MOTIVO 32 LTDA", "2062", "Sociedade Empresária Limitada", "01", "Microempresa")
-        assert rows == [
-            (2024, "0", "LUCRO REAL", 1, *company),
-            (2024, "03477793000122", "LUCRO REAL", 2, *company),
-        ]
-
     def test_joins_pipe_delimited_imunes_e_isentas_with_filing_count(self, test_db: Database) -> None:
         """12-column pipe Imunes e Isentas rows carry aggregated filing counts and join to empresas."""
         with test_db.connect().cursor() as cur:

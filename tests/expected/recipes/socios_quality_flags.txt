@@ -1,0 +1,25 @@
+INSERT INTO motivos (codigo, descricao) VALUES ('00', 'Sem motivo');
+INSERT INTO paises (codigo, descricao) VALUES ('076', 'Brasil');
+INSERT INTO qualificacoes_socios (codigo, descricao) VALUES ('05', 'Administrador');
+INSERT INTO socios (socio_id, cnpj_basico, identificador_de_socio, cnpj_cpf_do_socio,
+    qualificacao_do_socio, pais, representante_legal, qualificacao_do_representante_legal, faixa_etaria)
+VALUES
+  ('00000000-0000-0000-0000-000000000001', '99000001', '1', '99000002000100', '05', '076', '***000000**', '00', '0'),
+  ('00000000-0000-0000-0000-000000000002', '99000001', '2', '***123456**', '36', '150', '***123456**', '36', '6'),
+  ('00000000-0000-0000-0000-000000000003', '99000001', '3', '00000000000000', NULL, '008', NULL, NULL, '9');
+Apply reference_domains_enriched
+Apply socios_quality_flags
+
+socios_quality_flags (3 rows)
+socio_id (uuid) = ["00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000003"]
+cnpj_basico (character varying) = ["99000001", "99000001", "99000001"]
+identificador_de_socio (character varying) = ["1", "2", "3"]
+cnpj_cpf_do_socio (character varying) = ["99000002000100", "***123456**", "00000000000000"]
+representante_is_placeholder (boolean) = [true, false, null]
+pais_lookup_missing (boolean) = [false, true, true]
+qualificacao_socio_lookup_missing (boolean) = [false, true, false]
+qualificacao_representante_lookup_missing (boolean) = [false, true, false]
+pais_enriched_lookup_missing (boolean) = [false, false, true]
+qualificacao_socio_enriched_lookup_missing (boolean) = [false, false, false]
+qualificacao_representante_enriched_lookup_missing (boolean) = [false, false, false]
+faixa_etaria_nao_se_aplica (boolean) = [true, false, false]

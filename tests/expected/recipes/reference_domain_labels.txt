@@ -1,0 +1,41 @@
+Apply reference_domain_labels
+
+faixas_etarias (10 rows)
+codigo (text), descricao (text), source_kind (text), source_url (text)
+["0", "Não se aplica", "receita_layout", "https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf"]
+["1", "0 a 12 anos", "receita_layout", "https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf"]
+["2", "13 a 20 anos", "receita_layout", "https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf"]
+["3", "21 a 30 anos", "receita_layout", "https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf"]
+["4", "31 a 40 anos", "receita_layout", "https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf"]
+["5", "41 a 50 anos", "receita_layout", "https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf"]
+["6", "51 a 60 anos", "receita_layout", "https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf"]
+["7", "61 a 70 anos", "receita_layout", "https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf"]
+["8", "71 a 80 anos", "receita_layout", "https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf"]
+["9", "Maiores de 80 anos", "receita_layout", "https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf"]
+
+identificadores_socio (3 rows)
+codigo (text), descricao (text), source_kind (text), source_url (text)
+["1", "Pessoa Jurídica", "receita_layout", "https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf"]
+["2", "Pessoa Física", "receita_layout", "https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf"]
+["3", "Estrangeiro", "receita_layout", "https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf"]
+
+indicadores_matriz_filial (2 rows)
+codigo (integer), descricao (text), source_kind (text), source_url (text)
+[1, "Matriz", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/indicador_matriz.csv"]
+[2, "Filial", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/indicador_matriz.csv"]
+
+portes_empresa (4 rows)
+codigo (text), descricao (text), source_kind (text), source_url (text)
+["00", "NÃO INFORMADO", "receita_layout", "https://www.gov.br/receitafederal/dados/cnpj-metadados.pdf"]
+["01", "Microempresa", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/porte_empresa.csv"]
+["03", "Empresa de Pequeno Porte", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/porte_empresa.csv"]
+["05", "Demais", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/porte_empresa.csv"]
+
+situacoes_cadastrais (6 rows)
+codigo (text), descricao (text), source_kind (text), source_url (text)
+["01", "Nula", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/situacao_cadastral.csv"]
+["02", "Ativa", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/situacao_cadastral.csv"]
+["03", "Suspensa", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/situacao_cadastral.csv"]
+["04", "Inapta", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/situacao_cadastral.csv"]
+["05", "Ativa Não Regular", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/situacao_cadastral.csv"]
+["08", "Baixada", "serpro_dominio", "https://bcadastros.serpro.gov.br/documentacao/dominios/pj/situacao_cadastral.csv"]

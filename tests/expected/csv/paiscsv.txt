@@ -1,0 +1,6 @@
+paises
+PAISCSV.csv (latin1)
+076;Brasil
+strings
+codigo (String) = ["076"]
+descricao (String) = ["Brasil"]

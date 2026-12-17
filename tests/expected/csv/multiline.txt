@@ -1,0 +1,13 @@
+empresas
+0.EMPRECSV.csv (latin1)
+00000001;"Açúcar; ""Brasil""
+Ltda";2062;49;10,00;03;
+
+strings
+cnpj_basico (String) = ["00000001"]
+razao_social (String) = ["Açúcar; \"Brasil\"\nLtda"]
+natureza_juridica (String) = ["2062"]
+qualificacao_responsavel (String) = ["49"]
+capital_social (String) = ["10.00"]
+porte (String) = ["03"]
+ente_federativo_responsavel (String) = [null]

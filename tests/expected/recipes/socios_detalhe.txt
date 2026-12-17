@@ -1,0 +1,31 @@
+INSERT INTO motivos (codigo, descricao) VALUES ('00', 'Sem motivo');
+INSERT INTO paises (codigo, descricao) VALUES ('076', 'Brasil');
+INSERT INTO qualificacoes_socios (codigo, descricao) VALUES ('05', 'Administrador');
+INSERT INTO socios (socio_id, cnpj_basico, identificador_de_socio, cnpj_cpf_do_socio,
+    qualificacao_do_socio, pais, representante_legal, qualificacao_do_representante_legal, faixa_etaria)
+VALUES
+  ('00000000-0000-0000-0000-000000000001', '99000001', '1', '99000002000100', '05', '076', '***000000**', '00', '0'),
+  ('00000000-0000-0000-0000-000000000002', '99000001', '2', '***123456**', '36', '150', '***123456**', '36', '6'),
+  ('00000000-0000-0000-0000-000000000003', '99000001', '3', '00000000000000', NULL, '008', NULL, NULL, '9');
+Apply reference_domains_enriched
+Apply reference_domain_labels
+Apply socios_detalhe
+
+socios_detalhe (3 rows)
+socio_id (uuid) = ["00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000003"]
+cnpj_basico (character varying) = ["99000001", "99000001", "99000001"]
+identificador_de_socio (character varying) = ["1", "2", "3"]
+identificador_de_socio_descricao (text) = ["Pessoa Jurídica", "Pessoa Física", "Estrangeiro"]
+nome_socio (text) = [null, null, null]
+cnpj_cpf_do_socio (character varying) = ["99000002000100", "***123456**", "00000000000000"]
+qualificacao_do_socio (character varying) = ["05", "36", null]
+qualificacao_do_socio_descricao (text) = ["Administrador", "Gerente-Delegado", null]
+data_entrada_sociedade (date) = [null, null, null]
+pais (character varying) = ["076", "150", "008"]
+pais_descricao (text) = ["Brasil", "JERSEY, ILHA DO CANAL", null]
+representante_legal (character varying) = ["***000000**", "***123456**", null]
+nome_do_representante (text) = [null, null, null]
+qualificacao_do_representante_legal (character varying) = ["00", "36", null]
+qualificacao_do_representante_legal_descricao (text) = [null, "Gerente-Delegado", null]
+faixa_etaria (character varying) = ["0", "6", "9"]
+faixa_etaria_descricao (text) = ["Não se aplica", "51 a 60 anos", "Maiores de 80 anos"]

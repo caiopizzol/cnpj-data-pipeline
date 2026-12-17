@@ -1,0 +1,8 @@
+cnaes
+CNAECSV.csv (latin1)
+0111301;Cultivo de arroz
+0111302;Cultivo de milho
+0111303;Cultivo de trigo
+strings
+codigo (String) = ["0111301", "0111302", "0111303"]
+descricao (String) = ["Cultivo de arroz", "Cultivo de milho", "Cultivo de trigo"]

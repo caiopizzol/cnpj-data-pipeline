@@ -1,0 +1,77 @@
+INSERT INTO motivos (codigo, descricao) VALUES ('00', 'Sem motivo');
+INSERT INTO paises (codigo, descricao) VALUES ('076', 'Brasil');
+INSERT INTO qualificacoes_socios (codigo, descricao) VALUES ('05', 'Administrador');
+INSERT INTO naturezas_juridicas (codigo, descricao) VALUES ('2062', 'Sociedade Empresária Limitada');
+INSERT INTO empresas (cnpj_basico, razao_social, natureza_juridica, qualificacao_responsavel, capital_social, porte)
+VALUES ('99000001', 'EMPRESA TESTE MOTIVO 32 LTDA', '2062', '05', 1000, '01'),
+       ('99000002', 'EMPRESA TESTE PAIS 150 LTDA', '2062', '36', 999999999999, '00'),
+       ('99000005', 'EMPRESA TESTE PORTE 07 SITUACAO 07 LTDA', NULL, NULL, NULL, '07');
+INSERT INTO dados_simples (cnpj_basico, opcao_pelo_simples, opcao_pelo_mei, data_exclusao_do_mei)
+VALUES ('99000001', 'S', 'N', '2024-12-31'), ('13113070', 'S', 'S', NULL);
+INSERT INTO estabelecimentos (cnpj_basico, cnpj_ordem, cnpj_dv, identificador_matriz_filial,
+    situacao_cadastral, motivo_situacao_cadastral, pais, cep, uf, cnae_fiscal_secundaria)
+VALUES ('99000001', '0001', '00', 1, '02', '32', '076', '01001000', 'SP', ' 0111301,,0111301, 9999999 '),
+       ('99000001', '0002', '01', 2, '05', '00', '994', '00000000', 'EX', NULL),
+       ('99000002', '0001', '00', 1, '02', NULL, '150', NULL, 'EX', ' '),
+       ('99000005', '0001', '00', 3, '07', '99', '008', 'abc', 'SP', NULL);
+INSERT INTO municipios (codigo, descricao) VALUES ('7107', 'São Paulo');
+INSERT INTO cnaes (codigo, descricao) VALUES ('0111301', 'Cultivo de arroz');
+UPDATE estabelecimentos SET municipio = '7107', cnae_fiscal_principal = '0111301',
+    data_inicio_atividade = '2020-02-29' WHERE cnpj_basico = '99000001';
+Apply reference_domains_enriched
+Apply reference_domain_labels
+Apply empresa_detalhe
+
+empresa_detalhe (4 rows)
+cnpj_basico (character varying) = ["99000001", "99000001", "99000002", "99000005"]
+cnpj_ordem (character varying) = ["0001", "0002", "0001", "0001"]
+cnpj_dv (character varying) = ["00", "01", "00", "00"]
+cnpj (text) = ["99000001000100", "99000001000201", "99000002000100", "99000005000100"]
+razao_social (text) = ["EMPRESA TESTE MOTIVO 32 LTDA", "EMPRESA TESTE MOTIVO 32 LTDA", "EMPRESA TESTE PAIS 150 LTDA", "EMPRESA TESTE PORTE 07 SITUACAO 07 LTDA"]
+natureza_juridica (character varying) = ["2062", "2062", "2062", null]
+natureza_juridica_descricao (text) = ["Sociedade Empresária Limitada", "Sociedade Empresária Limitada", "Sociedade Empresária Limitada", null]
+qualificacao_responsavel (character varying) = ["05", "05", "36", null]
+qualificacao_responsavel_descricao (text) = ["Administrador", "Administrador", "Gerente-Delegado", null]
+capital_social (double precision) = [1000.0, 1000.0, 999999999999.0, null]
+porte (character varying) = ["01", "01", "00", "07"]
+porte_descricao (text) = ["Microempresa", "Microempresa", "NÃO INFORMADO", null]
+ente_federativo_responsavel (text) = [null, null, null, null]
+nome_fantasia (text) = [null, null, null, null]
+identificador_matriz_filial (integer) = [1, 2, 1, 3]
+identificador_matriz_filial_descricao (text) = ["Matriz", "Filial", "Matriz", null]
+situacao_cadastral (character varying) = ["02", "05", "02", "07"]
+situacao_cadastral_descricao (text) = ["Ativa", "Ativa Não Regular", "Ativa", null]
+data_situacao_cadastral (date) = [null, null, null, null]
+motivo_situacao_cadastral (character varying) = ["32", "00", null, "99"]
+motivo_situacao_cadastral_descricao (text) = ["Inexistente De Fato – Ade/Cosar", "Sem motivo", null, null]
+nome_cidade_exterior (text) = [null, null, null, null]
+pais (character varying) = ["076", "994", "150", "008"]
+pais_descricao (text) = ["Brasil", "A DESIGNAR", "JERSEY, ILHA DO CANAL", null]
+data_inicio_atividade (date) = ["2020-02-29", "2020-02-29", null, null]
+cnae_fiscal_principal (character varying) = ["0111301", "0111301", null, null]
+cnae_fiscal_principal_descricao (text) = ["Cultivo de arroz", "Cultivo de arroz", null, null]
+cnae_fiscal_secundaria (text) = [" 0111301,,0111301, 9999999 ", null, " ", null]
+tipo_logradouro (text) = [null, null, null, null]
+logradouro (text) = [null, null, null, null]
+numero (text) = [null, null, null, null]
+complemento (text) = [null, null, null, null]
+bairro (text) = [null, null, null, null]
+cep (character varying) = ["01001000", "00000000", null, "abc"]
+uf (character varying) = ["SP", "EX", "EX", "SP"]
+municipio (character varying) = ["7107", "7107", null, null]
+municipio_nome (text) = ["São Paulo", "São Paulo", null, null]
+ddd_1 (character varying) = [null, null, null, null]
+telefone_1 (character varying) = [null, null, null, null]
+ddd_2 (character varying) = [null, null, null, null]
+telefone_2 (character varying) = [null, null, null, null]
+ddd_fax (character varying) = [null, null, null, null]
+fax (character varying) = [null, null, null, null]
+correio_eletronico (text) = [null, null, null, null]
+situacao_especial (text) = [null, null, null, null]
+data_situacao_especial (date) = [null, null, null, null]
+opcao_pelo_simples (character varying) = ["S", "S", null, null]
+data_opcao_pelo_simples (date) = [null, null, null, null]
+data_exclusao_do_simples (date) = [null, null, null, null]
+opcao_pelo_mei (character varying) = ["N", "N", null, null]
+data_opcao_pelo_mei (date) = [null, null, null, null]
+data_exclusao_do_mei (date) = ["2024-12-31", "2024-12-31", null, null]

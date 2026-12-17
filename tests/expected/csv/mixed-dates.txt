@@ -1,0 +1,8 @@
+Input
+cnpj_basico (String) = ["12345678", "87654321", "11223344", "99887766"]
+data_opcao_pelo_simples (String) = ["0", "20230101", "00000000", null]
+data_exclusao_do_simples (String) = ["20240101", "0", "20230615", "00000000"]
+Output
+cnpj_basico (String) = ["12345678", "87654321", "11223344", "99887766"]
+data_opcao_pelo_simples (String) = [null, "20230101", null, null]
+data_exclusao_do_simples (String) = ["20240101", null, "20230615", null]

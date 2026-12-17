@@ -1,0 +1,45 @@
+As of 2024-02-29
+ESTABELE.csv (latin1)
+;;;1;;;;;;1;;;;;;;;;1234567;SP;;;;;;;;;;
+;;;9;;;;;;001;;;;;;;;;01234567;EX;;;;;;;;;;
+;;;9999999999;;;;;;11;;;;;;;;;abc;XX;;;;;;;;;;
+;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+
+typed
+cnpj_basico (String) = [null, null, null, null]
+cnpj_ordem (String) = [null, null, null, null]
+cnpj_dv (String) = [null, null, null, null]
+identificador_matriz_filial (Int32) = [1, 9, null, null]
+nome_fantasia (String) = [null, null, null, null]
+situacao_cadastral (String) = [null, null, null, null]
+data_situacao_cadastral (Date) = [null, null, null, null]
+motivo_situacao_cadastral (String) = [null, null, null, null]
+nome_cidade_exterior (String) = [null, null, null, null]
+pais (String) = ["001", "001", "011", null]
+data_inicio_atividade (Date) = [null, null, null, null]
+cnae_fiscal_principal (String) = [null, null, null, null]
+cnae_fiscal_secundaria (String) = [null, null, null, null]
+tipo_logradouro (String) = [null, null, null, null]
+logradouro (String) = [null, null, null, null]
+numero (String) = [null, null, null, null]
+complemento (String) = [null, null, null, null]
+bairro (String) = [null, null, null, null]
+cep (String) = ["01234567", "01234567", "abc", null]
+uf (String) = ["SP", "EX", "XX", null]
+municipio (String) = [null, null, null, null]
+ddd_1 (String) = [null, null, null, null]
+telefone_1 (String) = [null, null, null, null]
+ddd_2 (String) = [null, null, null, null]
+telefone_2 (String) = [null, null, null, null]
+ddd_fax (String) = [null, null, null, null]
+fax (String) = [null, null, null, null]
+correio_eletronico (String) = [null, null, null, null]
+situacao_especial (String) = [null, null, null, null]
+data_situacao_especial (Date) = [null, null, null, null]
+{
+  "cep.invalid_format": 1,
+  "cep.padded": 1,
+  "identificador_matriz_filial.cast_loss": 1,
+  "pais.padded": 2,
+  "uf.invalid_format": 1
+}

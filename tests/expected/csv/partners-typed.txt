@@ -1,0 +1,21 @@
+As of 2024-02-29
+SOCIOCSV.csv (latin1)
+00000001;2;;;;20240229;;;;;
+00000002;3;;00000000000000;;;;;;;
+
+typed
+socio_id (String) = ["337dd5cd-fa17-8231-730d-fff04eefcd96", "a6731a53-c9ce-40e5-da3b-470a2ac8c4d5"]
+cnpj_basico (String) = ["00000001", "00000002"]
+identificador_de_socio (String) = ["2", "3"]
+nome_socio (String) = [null, null]
+cnpj_cpf_do_socio (String) = ["00000000000000", "00000000000000"]
+qualificacao_do_socio (String) = [null, null]
+data_entrada_sociedade (Date) = ["2024-02-29", null]
+pais (String) = [null, null]
+representante_legal (String) = [null, null]
+nome_do_representante (String) = [null, null]
+qualificacao_do_representante_legal (String) = [null, null]
+faixa_etaria (String) = [null, null]
+{
+  "cnpj_cpf_do_socio.missing": 1
+}

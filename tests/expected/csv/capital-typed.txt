@@ -1,0 +1,21 @@
+As of 2024-02-29
+EMPRECSV.csv (latin1)
+;;;;123;;
+;;;;1.234,56;;
+;;;;-2,00;;
+;;;;;;
+;;;;x;;
+
+typed
+cnpj_basico (String) = [null, null, null, null, null]
+razao_social (String) = [null, null, null, null, null]
+natureza_juridica (String) = [null, null, null, null, null]
+qualificacao_responsavel (String) = [null, null, null, null, null]
+capital_social (Float64) = [123.0, 1234.56, null, null, null]
+porte (String) = [null, null, null, null, null]
+ente_federativo_responsavel (String) = [null, null, null, null, null]
+{
+  "capital_social.cast_loss": 1,
+  "capital_social.negative": 1,
+  "capital_social.normalized": 1
+}

@@ -1,0 +1,6 @@
+motivos
+MOTICSV.csv (latin1)
+00;Sem motivo
+strings
+codigo (String) = ["00"]
+descricao (String) = ["Sem motivo"]

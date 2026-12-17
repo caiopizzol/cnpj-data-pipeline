@@ -1,0 +1,6 @@
+naturezas_juridicas
+NATJUCSV.csv (latin1)
+2062;Sociedade Empresária Limitada
+strings
+codigo (String) = ["2062"]
+descricao (String) = ["Sociedade Empresária Limitada"]

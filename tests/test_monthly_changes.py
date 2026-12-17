@@ -10,6 +10,7 @@ import pytest
 
 from file_types import COLUMNS
 from processor import process_file
+from tests.expect import Expect, csv_text, pretty
 
 
 def load(
@@ -30,7 +31,7 @@ def load(
 
 
 @pytest.mark.parametrize("typed", [True, False])
-def test_dates_use_snapshot_cutoff_but_allow_scheduled_exclusions(tmp_path: Path, typed: bool) -> None:
+def test_dates_use_snapshot_cutoff_but_allow_scheduled_exclusions(tmp_path: Path, typed: bool, expect: Expect) -> None:
     values = ["0", "00000000", "", "20230229", "18991231", "19000101", "20240229", "20240301"]
     rows = [
         {
@@ -42,13 +43,10 @@ def test_dates_use_snapshot_cutoff_but_allow_scheduled_exclusions(tmp_path: Path
     ]
     changes: Counter[str] = Counter()
     result = load(tmp_path, "SIMPLESCSV", rows, changes, typed=typed)
-    assert changes == {
-        "data_opcao_pelo_simples.placeholder": 2,
-        "data_opcao_pelo_simples.invalid_date": 1,
-        "data_opcao_pelo_simples.out_of_range": 2,
-    }
-    assert result["data_opcao_pelo_simples"].drop_nulls().to_list() == (
-        [date(1900, 1, 1), date(2024, 2, 29)] if typed else ["19000101", "20240229"]
+    mode = "typed" if typed else "strings"
+    expect(
+        f"csv/cutoff-{mode}",
+        "As of 2024-02-29\n" + csv_text(tmp_path / "SIMPLESCSV.csv", result, typed) + pretty(changes),
     )
     for field in ("data_exclusao_do_simples", "data_exclusao_do_mei"):
         assert result[field].null_count() == 0
@@ -58,20 +56,21 @@ def test_dates_use_snapshot_cutoff_but_allow_scheduled_exclusions(tmp_path: Path
 
 
 @pytest.mark.parametrize("typed", [True, False])
-def test_capital_normalization_excludes_negative_and_unchanged_values(tmp_path: Path, typed: bool) -> None:
+def test_capital_normalization_excludes_negative_and_unchanged_values(
+    tmp_path: Path, typed: bool, expect: Expect
+) -> None:
     rows = [{"capital_social": value} for value in ("123", "1.234,56", "-2,00", "", "x")]
     changes: Counter[str] = Counter()
     result = load(tmp_path, "EMPRECSV", rows, changes, typed=typed)
-    expected = {"capital_social.negative": 1, "capital_social.normalized": 1}
-    if typed:
-        expected["capital_social.cast_loss"] = 1
-    assert dict(changes) == expected
-    assert result["capital_social"].to_list() == (
-        [123.0, 1234.56, None, None, None] if typed else ["123", "1234.56", None, None, "x"]
+    mode = "typed" if typed else "strings"
+    expect(
+        f"csv/capital-{mode}",
+        "As of 2024-02-29\n" + csv_text(tmp_path / "EMPRECSV.csv", result, typed) + pretty(changes),
     )
 
 
-def test_padding_warnings_and_typed_cast_loss_are_separate(tmp_path: Path) -> None:
+@pytest.mark.parametrize("typed", [True, False])
+def test_padding_warnings_and_typed_cast_loss_are_separate(tmp_path: Path, expect: Expect, typed: bool) -> None:
     rows = [
         {"cep": "1234567", "pais": "1", "uf": "SP", "identificador_matriz_filial": "1"},
         {"cep": "01234567", "pais": "001", "uf": "EX", "identificador_matriz_filial": "9"},
@@ -79,23 +78,30 @@ def test_padding_warnings_and_typed_cast_loss_are_separate(tmp_path: Path) -> No
         {},
     ]
     changes: Counter[str] = Counter()
-    result = load(tmp_path, "ESTABELE", rows, changes, typed=True)
-    assert dict(changes) == {
-        "cep.padded": 1,
-        "pais.padded": 2,
-        "cep.invalid_format": 1,
-        "uf.invalid_format": 1,
-        "identificador_matriz_filial.cast_loss": 1,
-    }
-    assert result["cep"].to_list() == ["01234567", "01234567", "abc", None]
-    assert result["identificador_matriz_filial"].to_list() == [1, 9, None, None]
+    result = load(tmp_path, "ESTABELE", rows, changes, typed=typed)
+    mode = "typed" if typed else "strings"
+    expect(
+        f"csv/padding-{mode}",
+        "As of 2024-02-29\n" + csv_text(tmp_path / "ESTABELE.csv", result, typed) + pretty(changes),
+    )
 
 
-def test_partner_replacement_counts_only_missing_ids_and_accumulates(tmp_path: Path) -> None:
+@pytest.mark.parametrize("typed", [True, False])
+def test_partner_replacement_counts_only_missing_ids_and_accumulates(
+    tmp_path: Path, expect: Expect, typed: bool
+) -> None:
     changes: Counter[str] = Counter()
-    for _ in range(2):
-        result = load(tmp_path, "SOCIOCSV", [{}, {"cnpj_cpf_do_socio": "00000000000000"}], changes)
-        assert result["cnpj_cpf_do_socio"].to_list() == ["00000000000000"] * 2
+    rows = [
+        {"cnpj_basico": "00000001", "identificador_de_socio": "2", "data_entrada_sociedade": "20240229"},
+        {"cnpj_basico": "00000002", "identificador_de_socio": "3", "cnpj_cpf_do_socio": "00000000000000"},
+    ]
+    result = load(tmp_path, "SOCIOCSV", rows, changes, typed=typed)
+    mode = "typed" if typed else "strings"
+    expect(
+        f"csv/partners-{mode}",
+        "As of 2024-02-29\n" + csv_text(tmp_path / "SOCIOCSV.csv", result, typed) + pretty(changes),
+    )
+    assert load(tmp_path, "SOCIOCSV", rows, changes, typed=typed).equals(result)
     assert dict(changes) == {"cnpj_cpf_do_socio.missing": 2}
 
 

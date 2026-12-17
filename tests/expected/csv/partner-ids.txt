@@ -1,0 +1,13 @@
+cnpj_basico (String) = ["12345678", "12345678", "12345678", "12345678", "12345678"]
+identificador_de_socio (String) = ["2", "2", "2", "2", "2"]
+nome_socio (String) = ["", "alice", "ação café", "𐐨", "long × 10000"]
+cnpj_cpf_do_socio (String) = ["***123456**", "***123456**", "***123456**", "***123456**", "***123456**"]
+qualificacao_do_socio (String) = ["22", "22", "22", "22", "22"]
+data_entrada_sociedade (String) = ["20200101", "20200101", "20200101", "20200101", "20200101"]
+pais (Null) = [null, null, null, null, null]
+representante_legal (Null) = [null, null, null, null, null]
+nome_do_representante (Null) = [null, null, null, null, null]
+qualificacao_do_representante_legal (Null) = [null, null, null, null, null]
+faixa_etaria (String) = ["0", "0", "0", "0", "0"]
+Output
+socio_id (String) = ["d934ef18-ceaa-a6a1-767d-5c0d370e1510", "3ef13985-0c5a-eb4d-3057-093ab164f085", "c5043a55-9e84-8e19-826d-5c9200a51302", "47b1bdb7-dbcf-63da-8a84-eccaf9e30552", "d143ee2e-97a5-d4d7-4e81-088acd991c39"]
