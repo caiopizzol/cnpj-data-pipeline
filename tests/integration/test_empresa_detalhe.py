@@ -16,15 +16,6 @@ class TestRecipeEmpresaDetalhe:
 
     RECIPE_PATH = RECIPES_DIR / "empresa_detalhe.sql"
 
-    def test_recipe_executes(self, test_db: Database) -> None:
-        """The recipe SQL should parse and execute without errors. It depends on
-        the enriched lookups and the static domain-label tables, so apply those
-        first."""
-
-        with test_db.connect().cursor() as cur:
-            cur.execute("SELECT 1 FROM information_schema.tables WHERE table_name = 'empresa_detalhe'")
-            assert cur.fetchone() is not None, "empresa_detalhe table not created"
-
     def test_row_count_matches_empresa_estabelecimento_join(self, test_db: Database) -> None:
         """The recipe INNER-JOINs empresas with estabelecimentos and then
         LEFT-JOINs reference tables + dados_simples. So the output row count

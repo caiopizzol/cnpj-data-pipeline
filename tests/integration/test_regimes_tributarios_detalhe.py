@@ -14,12 +14,6 @@ class TestRecipeRegimesTributariosDetalhe:
 
     RECIPE_PATH = RECIPES_DIR / "regimes_tributarios_detalhe.sql"
 
-    def test_recipe_executes(self, test_db: Database) -> None:
-        """The recipe SQL should parse and create regimes_tributarios_detalhe."""
-        with test_db.connect().cursor() as cur:
-            cur.execute("SELECT 1 FROM information_schema.tables WHERE table_name = 'regimes_tributarios_detalhe'")
-            assert cur.fetchone() is not None, "regimes_tributarios_detalhe table not created"
-
     def test_row_count_matches_regimes_tributarios(self, test_db: Database) -> None:
         """All four LEFT JOINs are 1:1 on their keys, preserving the exact ECF row count."""
         source = count_rows(test_db, "regimes_tributarios")

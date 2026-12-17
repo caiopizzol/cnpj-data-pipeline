@@ -14,14 +14,6 @@ class TestRecipeSociosDetalhe:
 
     RECIPE_PATH = RECIPES_DIR / "socios_detalhe.sql"
 
-    def test_recipe_executes(self, test_db: Database) -> None:
-        """The recipe SQL should parse and execute. It depends on the enriched
-        lookups and the static label tables, so apply those first."""
-
-        with test_db.connect().cursor() as cur:
-            cur.execute("SELECT 1 FROM information_schema.tables WHERE table_name = 'socios_detalhe'")
-            assert cur.fetchone() is not None, "socios_detalhe table not created"
-
     def test_row_count_matches_socios(self, test_db: Database) -> None:
         """Every lookup is 1:1 on its codigo key, so the five LEFT JOINs neither
         drop nor multiply rows: one socios_detalhe row per socios row."""

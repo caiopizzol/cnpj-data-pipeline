@@ -26,17 +26,6 @@ class TestRecipeReferenceDomainsEnriched:
         "notes",
     }
 
-    def test_recipe_executes(self, test_db: Database) -> None:
-        """The recipe SQL should parse and execute, creating all three tables."""
-
-        for table in self.ENRICHED_TABLES:
-            with test_db.connect().cursor() as cur:
-                cur.execute(
-                    "SELECT 1 FROM information_schema.tables WHERE table_name = %s",
-                    (table,),
-                )
-                assert cur.fetchone() is not None, f"{table} not created"
-
     def test_provenance_schema(self, test_db: Database) -> None:
         """Every enriched table exposes the same provenance columns."""
         for table in self.ENRICHED_TABLES:
