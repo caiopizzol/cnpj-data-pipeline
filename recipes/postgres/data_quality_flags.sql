@@ -1,6 +1,7 @@
 -- recipeVersion: 2
 -- Dependencies: reference_domains_enriched.sql after the monthly load.
 -- The exterior and capital flags reflect observations in docs/data-audit.md.
+-- Loads before v1.21.0 can leave seven-digit CEPs unpadded and inflate the malformed count.
 
 BEGIN;
 

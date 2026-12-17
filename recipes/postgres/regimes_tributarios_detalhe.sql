@@ -1,6 +1,7 @@
 -- recipeVersion: 1
 -- Dependencies: monthly load, ECF load and reference_domain_labels.sql.
 -- An older filing can refer to a company missing from the current registry.
+-- A '0' in cnpj_da_scp means no SCP. Treat a NULL Simples option as unknown.
 
 BEGIN;
 

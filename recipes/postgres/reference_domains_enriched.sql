@@ -30,8 +30,7 @@ FROM (
 WHERE NOT EXISTS (SELECT 1 FROM motivos m WHERE m.codigo = s.codigo);
 ALTER TABLE motivos_enriched ADD PRIMARY KEY (codigo);
 
--- SERPRO omits leading zeroes from country codes.
-
+-- SERPRO omits leading zeroes. Pad country codes to three digits to match the monthly data.
 DROP TABLE IF EXISTS paises_enriched;
 CREATE TABLE paises_enriched AS
 SELECT

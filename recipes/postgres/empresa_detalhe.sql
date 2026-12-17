@@ -1,5 +1,7 @@
 -- Dependencies: reference_domains_enriched.sql and reference_domain_labels.sql after the monthly load.
 -- Historical codes may lack a current description. Keep those establishments in the result.
+-- Count distinct cnpj_basico for company totals. Simples values repeat across establishments.
+-- For individual codes in the comma-separated CNAE list, use cnae_secundaria_exploded.sql.
 
 BEGIN;
 
