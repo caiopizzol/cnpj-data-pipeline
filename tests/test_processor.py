@@ -758,6 +758,7 @@ class TestProcessFile:
         ecf_file.write_text(
             "ano,cnpj,cnpj_da_scp,forma_de_tributacao,quantidade_de_escrituracoes\n"
             "2024,00.000.049/0001-44,0,LUCRO PRESUMIDO,1\n"
+            "2024,00.394.460/0058-87,0,LUCRO PRESUMIDO,1\n"
             "2024,00.394.460/0058-87,3477793000122,LUCRO PRESUMIDO,2\n",
             encoding="utf-8",
         )
