@@ -33,8 +33,7 @@
 --   - LEFT JOIN throughout: defensive against retired codes in historical
 --     snapshots, and against the documented placeholders. Crucially NO value
 --     mutation - a representante with qualificacao '00' or representante_legal
---     '***000000**' keeps its raw value here; nulling those placeholders is the
---     job of socios_clean (which owns that interpretation), not this recipe.
+--     '***000000**' keeps its raw value here.
 --
 -- AIDEV-NOTE: grain is socio_id (the PK of socios, a deterministic UUID). The
 -- old triple (cnpj_basico + identificador_de_socio + cnpj_cpf_do_socio) is NOT

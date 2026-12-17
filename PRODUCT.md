@@ -6,11 +6,11 @@ Inclui empresas, estabelecimentos, sócios, Simples/MEI, tabelas de referência 
 
 ## O que fica aqui
 
-O foco é carregar dados de forma previsível para diferentes usos. O núcleo baixa, ajusta e grava os dados. As [receitas SQL](recipes/README.md) adicionam descrições, referências com origem registrada, indicadores de qualidade, tabelas de busca e resumos. Você escolhe quais rodar, segue as dependências e as roda de novo após cada carga.
+O foco é carregar dados de forma previsível para diferentes usos. O núcleo baixa, ajusta e grava os dados. As [receitas SQL](recipes/README.md) adicionam descrições, referências com origem registrada e indicadores de qualidade. Você escolhe quais rodar, segue as dependências e as roda de novo após cada carga.
 
 Os dados seguem as colunas e os códigos da Receita, com ajustes de texto, datas, decimais e zeros à esquerda. O pipeline também gera `socios.socio_id` de forma repetível. Aceita CNPJ numérico e alfanumérico; um aviso de formato não significa que o valor será descartado.
 
-Essa separação guia novas mudanças: ajustes úteis a todos ficam no núcleo; interpretações ficam nas receitas ou na aplicação. Os detalhes estão em [Normalização e receitas](docs/post-processing.md).
+O núcleo preserva a fonte e mede alterações. As receitas públicas oferecem estruturas reutilizáveis. Cada aplicação define suas regras de limpeza e busca. Veja [Normalização e receitas](docs/post-processing.md).
 
 Agendamento, hospedagem do banco, API, telas de consulta, regras de negócio e checagem externa de endereços ficam com quem usa os dados. Publicar e corrigir a fonte cabe à Receita Federal.
 

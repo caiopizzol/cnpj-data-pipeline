@@ -239,7 +239,7 @@ EMPRESAS (1) ─── (N) ESTABELECIMENTOS
 ```
 
 > [!IMPORTANT]
-> Se você já carregou dados antes da mudança para `socios.socio_id`, recrie `socios` e as receitas derivadas (`socios_quality_flags`, `socios_clean`) para preservar sócios com CPF mascarado ou documento ausente.
+> Se você já carregou dados antes da mudança para `socios.socio_id`, recrie `socios` e as receitas derivadas (`socios_quality_flags`, `socios_detalhe`) para preservar sócios com CPF mascarado ou documento ausente.
 >
 > Veja o passo a passo em [docs/upgrading.md](docs/upgrading.md#sociossocio_id).
 

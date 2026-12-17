@@ -51,7 +51,7 @@ class TestRecipeSociosDetalhe:
 
     def test_faixa_etaria_descriptions_resolve(self, test_db: Database) -> None:
         """Age-band codes resolve to their labels, including '0' (Não se aplica),
-        which this recipe keeps as a real value (no nulling - that's socios_clean)."""
+        which this recipe keeps as a real value."""
         expected = {"0": "Não se aplica", "6": "51 a 60 anos", "9": "Maiores de 80 anos"}
         with test_db.connect().cursor() as cur:
             for codigo, descricao in expected.items():
@@ -107,8 +107,7 @@ class TestRecipeSociosDetalhe:
     def test_no_value_mutation_of_raw_columns(self, test_db: Database) -> None:
         """Raw source columns pass through verbatim. In particular the
         representante placeholders (qualificacao '00', representante_legal
-        '***000000**') stay raw - nulling them is socios_clean's job, not this
-        recipe's."""
+        '***000000**') stay raw."""
         with test_db.connect().cursor() as cur:
             cur.execute("""
                 SELECT COUNT(*) FROM socios_detalhe sd JOIN socios s USING (socio_id)

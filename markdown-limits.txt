@@ -4,6 +4,6 @@
 191 docs/data-audit.md
 184 docs/data-schema.md
 63 docs/post-processing.md
-24 docs/upgrading.md
+33 docs/upgrading.md
 88 recipes/README.md
 44 .agents/skills/verify-cnpj/SKILL.md

@@ -4,8 +4,7 @@
 --
 -- Data-quality signals for estabelecimentos with a matching empresa,
 -- keyed by cnpj_basico + cnpj_ordem + cnpj_dv. Source values are preserved;
--- only keys and flags are emitted so estabelecimentos_clean.sql can
--- apply interpretations from these flags.
+-- consumers can apply their own rules to the flags.
 --
 -- Apply after the pipeline finishes ingest. The *_enriched_lookup_missing
 -- flags compare against the enriched lookups, so run that recipe first:

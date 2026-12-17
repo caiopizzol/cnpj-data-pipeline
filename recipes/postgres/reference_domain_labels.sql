@@ -141,8 +141,7 @@ INSERT INTO identificadores_socio (codigo, descricao, source_kind, source_url) V
 -- socios.faixa_etaria (the sócio's age band). Same situation as
 -- identificador_de_socio: bare code in the monthly delivery, no SERPRO domain
 -- CSV, labels from the Receita CNPJ layout prose. Code '0' (NÃO SE APLICA) is a
--- real documented value, not a sentinel to drop here - that interpretation
--- belongs to socios_clean. codigo is text to match the raw VARCHAR(1) column.
+-- documented value. codigo is text to match the raw VARCHAR(1) column.
 DROP TABLE IF EXISTS faixas_etarias;
 CREATE TABLE faixas_etarias (
     codigo      text PRIMARY KEY,

@@ -89,8 +89,7 @@ class TestRecipeDomainLabels:
     def test_faixa_etaria_labels_resolve(self, test_db: Database) -> None:
         """faixa_etaria codes resolve to their layout-derived labels (readable
         title case, not byte-verbatim - the layout gives the age bands in prose),
-        including the documented '0' (Não se aplica), which is a real value here -
-        nulling it is socios_clean's job, not this lookup's."""
+        including the documented '0' (Não se aplica), which is a real value here."""
         expected = {
             "0": "Não se aplica",
             "1": "0 a 12 anos",

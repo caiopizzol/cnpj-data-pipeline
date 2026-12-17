@@ -119,7 +119,7 @@ class TestRecipeSociosQualityFlags:
         assert enriched_mismatches == 0, f"socios enriched predicate mismatches for {enriched_mismatches} rows"
 
     def test_no_raw_or_clean_columns(self, test_db: Database) -> None:
-        """This is a flags table, not socios_clean or socios_detalhe."""
+        """The flags table contains only keys and signals."""
         with test_db.connect().cursor() as cur:
             cur.execute("""
                 SELECT column_name FROM information_schema.columns
