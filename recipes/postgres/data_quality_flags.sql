@@ -1,38 +1,6 @@
--- recipes/postgres/data_quality_flags.sql
---
 -- recipeVersion: 2
---
--- Data-quality signals for estabelecimentos with a matching empresa,
--- keyed by cnpj_basico + cnpj_ordem + cnpj_dv. Source values are preserved;
--- consumers can apply their own rules to the flags.
---
--- Apply after the pipeline finishes ingest. The *_enriched_lookup_missing
--- flags compare against the enriched lookups, so run that recipe first:
---     psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/reference_domains_enriched.sql
---     psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/data_quality_flags.sql
---
--- Dependencies: reference_domains_enriched.sql (motivos_enriched, paises_enriched).
---
--- Design notes (see docs/data-audit.md for source-by-source rationale):
---   - Two lookup signals per domain, deliberately kept separate:
---     pais_lookup_missing / motivo_lookup_missing check the raw MONTHLY lookup
---     (paises / motivos), so they measure the Receita delivery's internal gaps.
---     pais_enriched_lookup_missing / motivo_enriched_lookup_missing check the
---     ENRICHED lookup, so they measure what is still unresolved after official
---     supplemental rows. A code present only in the supplement (e.g. motivo 32)
---     is monthly-missing but enriched-resolved.
---   - Sócios are intentionally out of scope - different grain.
---     recipes/postgres/socios_quality_flags.sql covers them.
---   - cep_status assumes the v1.21.0+ pipeline has already padded
---     7-digit numeric CEPs. If you load older data without that fix,
---     7-digit values will appear as 'malformed' here.
---   - capital_social_is_suspicious_sentinel uses exact equality against
---     999999999999. The RFB layout does not document this value; the
---     "suspicious sentinel" framing matches docs/data-audit.md.
---   - is_exterior reflects the observed convention (uf='EX'). The layout
---     PDF does not document EX explicitly; this flag should be read as
---     "matches the observed exterior pattern", not "is officially
---     exterior".
+-- Dependencies: reference_domains_enriched.sql after the monthly load.
+-- The exterior and capital flags reflect observations in docs/data-audit.md.
 
 BEGIN;
 

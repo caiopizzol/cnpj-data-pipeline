@@ -1,33 +1,7 @@
--- recipes/postgres/cnaes_hierarquia.sql
---
 -- recipeVersion: 1
---
--- Derived side table exposing the CNAE hierarchy (seção / divisão / grupo /
--- classe) for every CNAE subclasse in the `cnaes` reference table. Lets
--- consumers facet and group by hierarchy level without changing the flat
--- reference table.
---
--- Apply after the pipeline finishes ingest:
---     psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/cnaes_hierarquia.sql
---
--- Re-run after each monthly ingest to refresh.
---
--- Grain: one row per cnaes.codigo (same cardinality as the reference table).
---
--- Design choices (see docs/data-audit.md for the rationale):
---   - divisao/grupo/classe are pure substrings of the 7-digit codigo, no
---     external source: divisao = codigo[1..2] (01), grupo = codigo[1..3] (011),
---     classe = codigo[1..4]-codigo[5] (0111-3, the DDDD-D form).
---   - secao (A-U) is NOT derivable from the code: it maps to ranges of divisões
---     set by IBGE. Source: the official IBGE/CONCLA "CNAE-Subclasses 2.3 -
---     Estrutura Detalhada" workbook, Resolução CONCLA nº 2, de 19/11/2018
---     (https://concla.ibge.gov.br/images/concla/documentacao/CNAE_Subclasses_2_3_Estrutura_Detalhada.xlsx).
---     The 87 divisão->seção pairs in secao_por_divisao were derived by parsing
---     that workbook (21 seções, 87 divisões; each divisão -> exactly one seção).
---   - LEFT JOIN: a codigo whose divisão is not in the map (retired/unknown) is
---     kept with secao = NULL, not dropped.
---   - Carries cnaes.descricao for labels; does not add seção/divisão/grupo names
---     (would need a second IBGE transcription, out of scope).
+-- Dependencies: monthly cnaes.
+-- The section mapping comes from IBGE/CONCLA CNAE-Subclasses 2.3, Resolução CONCLA nº 2, 19/11/2018.
+-- https://concla.ibge.gov.br/images/concla/documentacao/CNAE_Subclasses_2_3_Estrutura_Detalhada.xlsx
 
 BEGIN;
 
