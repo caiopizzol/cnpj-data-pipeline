@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import BytesIO
 from pathlib import Path
 from threading import Event, Thread
-from zipfile import ZipFile, ZipInfo
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import pytest
 
@@ -25,7 +25,15 @@ def source_files() -> dict[str, dict[str, str]]:
 
 
 @pytest.fixture
-def source_server(source_files: dict[str, dict[str, str]]) -> Iterator[tuple[str, Event, list[str]]]:
+def source_compression() -> int:
+    """Tests recording archive hashes use ZIP_STORED to avoid differences between zlib versions."""
+    return ZIP_DEFLATED
+
+
+@pytest.fixture
+def source_server(
+    source_files: dict[str, dict[str, str]], source_compression: int
+) -> Iterator[tuple[str, Event, list[str]]]:
     archives = {f"/2024-01/{filename}": members for filename, members in source_files.items()}
 
     fail_second_shard = Event()
@@ -57,7 +65,7 @@ def source_server(source_files: dict[str, dict[str, str]]) -> Iterator[tuple[str
                 buffer = BytesIO()
                 with ZipFile(buffer, "w") as archive:
                     for member, csv in archives[self.path].items():
-                        archive.writestr(ZipInfo(member), csv.encode("iso-8859-1"))
+                        archive.writestr(ZipInfo(member), csv.encode("iso-8859-1"), compress_type=source_compression)
                 self.respond(200, buffer.getvalue(), "application/zip")
 
         def log_message(self, format: str, *args: object) -> None:

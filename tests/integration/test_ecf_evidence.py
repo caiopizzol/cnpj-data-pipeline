@@ -3,6 +3,7 @@
 from pathlib import Path
 from threading import Event
 from typing import TypedDict
+from zipfile import ZIP_STORED
 
 import msgspec
 import pytest
@@ -39,6 +40,7 @@ def source_files() -> dict[str, dict[str, str]]:
     }
 
 
+@pytest.mark.parametrize("source_compression", [ZIP_STORED])
 def test_committed_ecf_evidence(
     expect: Expect,
     source_files: dict[str, dict[str, str]],

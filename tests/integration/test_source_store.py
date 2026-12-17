@@ -10,7 +10,7 @@ from importlib.metadata import version
 from pathlib import Path
 from threading import Event
 from typing import TypedDict
-from zipfile import ZipFile
+from zipfile import ZIP_STORED, ZipFile
 
 import msgspec
 import polars as pl
@@ -39,6 +39,7 @@ def traces(path: Path) -> dict[str, list[dict[str, object]]]:
     for member in path.glob("member-*.jsonl.gz"):
         with gzip.open(member, "rb") as stream:
             header = msgspec.json.decode(next(stream), type=dict[str, str])
+            assert set(header) == {"archive", "member", "sha256"}
             assert manifest(path)["archives"][header["archive"]] == header["sha256"]
             members[header["member"]] = [msgspec.json.decode(line, type=dict[str, object]) for line in stream]
     return members
@@ -54,8 +55,14 @@ class Locator(TypedDict):
 
 
 def duplicates(path: Path) -> list[Locator]:
+    locations: list[Locator] = []
     with gzip.open(path / "duplicate-keys.jsonl.gz", "rb") as stream:
-        return [msgspec.json.decode(line, type=Locator) for line in stream]
+        for line in stream:
+            raw = msgspec.json.decode(line, type=dict[str, object])
+            location = msgspec.convert(raw, type=Locator)
+            assert location.keys() == raw.keys()
+            locations.append(location)
+    return locations
 
 
 def source_output(run: Path, locations: list[Locator], files: dict[str, dict[str, str]]) -> str:
@@ -104,6 +111,7 @@ MONTHLY = {
 }
 
 
+@pytest.mark.parametrize("source_compression", [ZIP_STORED])
 @pytest.mark.parametrize("source_files", [MONTHLY])
 @pytest.mark.parametrize("output", ["postgres", "parquet"])
 def test_archive_recovery_and_resume(
@@ -193,6 +201,7 @@ ECF = {
 }
 
 
+@pytest.mark.parametrize("source_compression", [ZIP_STORED])
 @pytest.mark.parametrize("source_files", [ECF])
 @pytest.mark.parametrize("output", ["postgres", "parquet"])
 def test_detailed_and_overlapping_ecf_sources_remain_distinct(

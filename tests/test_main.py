@@ -143,6 +143,34 @@ class TestParseArgs:
 class TestMain:
     """Test main pipeline orchestration."""
 
+    @pytest.mark.parametrize("ecf", [False, True])
+    def test_list_mode_never_touches_database(self, cfg: Config, ecf: bool) -> None:
+        args = ["cnpj-pipeline", "--list"]
+        if ecf:
+            args.append("--ecf")
+        with (
+            patch("sys.argv", args),
+            patch("database.Database") as database,
+            patch("main.Downloader", autospec=True) as downloader,
+        ):
+            main(cfg)
+        database.assert_not_called()
+        if ecf:
+            downloader.assert_called_once_with(cfg, share_token=cfg.ecf_share_token)
+            mock_member(mock_member(downloader, "return_value"), "get_directory_files").assert_called_once_with("")
+
+    def test_ecf_with_month_exits_before_accessing_source_or_database(self, cfg: Config) -> None:
+        with (
+            patch("sys.argv", ["cnpj-pipeline", "--ecf", "--month", "2024-01"]),
+            patch("database.Database") as database,
+            patch("main.Downloader") as downloader,
+            pytest.raises(SystemExit) as error,
+        ):
+            main(cfg)
+        assert error.value.code == 1
+        downloader.assert_not_called()
+        database.assert_not_called()
+
     @patch("database.Database")
     @patch("main.Downloader")
     @patch("main.parse_args")

@@ -5,6 +5,7 @@ from pathlib import Path
 from threading import Event
 from typing import TypedDict
 from unittest.mock import Mock
+from zipfile import ZIP_STORED
 
 import msgspec
 import polars as pl
@@ -33,6 +34,7 @@ def source_files() -> dict[str, dict[str, str]]:
     }
 
 
+@pytest.mark.parametrize("source_compression", [ZIP_STORED])
 @pytest.mark.parametrize("output,workers", [("postgres", 1), ("postgres", 2), ("parquet", 1), ("parquet", 2)])
 def test_monthly_evidence(
     expect: Expect,
@@ -80,6 +82,7 @@ def test_monthly_evidence(
     assert skipped["skipped"] == sorted(observed["archives"])
 
 
+@pytest.mark.parametrize("source_compression", [ZIP_STORED])
 def test_report_covers_only_replayed_files(
     expect: Expect,
     source_files: dict[str, dict[str, str]],
