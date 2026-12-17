@@ -88,11 +88,6 @@ def data_quality_flags(test_db: Database, reference_domains_enriched: None) -> N
 
 
 @pytest.fixture
-def estabelecimentos_clean(test_db: Database, data_quality_flags: None) -> None:
-    apply_recipe(test_db, "estabelecimentos_clean")
-
-
-@pytest.fixture
 def cnae_secundaria_exploded(test_db: Database) -> None:
     apply_recipe(test_db, "cnae_secundaria_exploded")
 
@@ -103,23 +98,8 @@ def socios_quality_flags(test_db: Database, reference_domains_enriched: None) ->
 
 
 @pytest.fixture
-def socios_clean(test_db: Database, socios_quality_flags: None) -> None:
-    apply_recipe(test_db, "socios_clean")
-
-
-@pytest.fixture
 def socios_detalhe(test_db: Database, reference_domains_enriched: None, reference_domain_labels: None) -> None:
     apply_recipe(test_db, "socios_detalhe")
-
-
-@pytest.fixture
-def empresas_busca_nome(test_db: Database) -> None:
-    apply_recipe(test_db, "empresas_busca_nome")
-
-
-@pytest.fixture
-def empresas_busca_nome_counts(test_db: Database, empresas_busca_nome: None) -> None:
-    apply_recipe(test_db, "empresas_busca_nome_counts")
 
 
 @pytest.fixture

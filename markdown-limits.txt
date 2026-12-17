@@ -7,3 +7,4 @@
 24 docs/upgrading.md
 88 recipes/README.md
 44 .agents/skills/verify-cnpj/SKILL.md
+12 CHANGELOG.md

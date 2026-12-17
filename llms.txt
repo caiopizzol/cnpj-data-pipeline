@@ -101,12 +101,10 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/reference_domains_en
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/reference_domain_labels.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/empresa_detalhe.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/data_quality_flags.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/estabelecimentos_clean.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/socios_quality_flags.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/socios_clean.sql
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/socios_detalhe.sql
 # Run after loading both the monthly data and --ecf, with reference_domain_labels in place.
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/regimes_tributarios_detalhe.sql
 ```
 
-Quality and clean recipes include data_quality_flags, estabelecimentos_clean, socios_quality_flags, socios_clean. socios_detalhe is the per-sócio denormalization with descriptions (the sócio-grain empresa_detalhe).
+Quality flags are available in data_quality_flags and socios_quality_flags. See CHANGELOG.md for recipe migrations. socios_detalhe is the per-sócio denormalization with descriptions (the sócio-grain empresa_detalhe).

@@ -1,6 +1,6 @@
 # Mapa de features
 
-Como usar as features do CNPJ Data Pipeline 1.38.3. Veja o escopo em [PRODUCT.md](PRODUCT.md).
+Como usar as features do CNPJ Data Pipeline. Veja o escopo em [PRODUCT.md](PRODUCT.md).
 `verified` = comando executado e referências conferidas. `partial` = falta testar a rota completa.
 
 Comece na raiz de uma cópia limpa do repositório, com Python 3.11+ e `uv`:
@@ -240,20 +240,6 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT * FROM data_quality_flags LIM
 Referências: `data_quality_flags`; colunas `cnpj, cep_status`. Código: [receita](recipes/postgres/data_quality_flags.sql).
 Teste: `TestRecipeDataQualityFlags`.
 
-## Valores limpos por estabelecimento
-
-**SQL · verified nos dados de teste.** Mantém valores crus ao lado dos tratados, usando os sinais de qualidade.
-
-```bash
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/reference_domains_enriched.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/data_quality_flags.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/estabelecimentos_clean.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT * FROM estabelecimentos_clean LIMIT 1;"
-```
-
-Referências: `estabelecimentos_clean`; colunas `cnpj`. Código: [receita](recipes/postgres/estabelecimentos_clean.sql).
-Teste: `TestRecipeEstabelecimentosClean`.
-
 ## CNAEs secundários em linhas
 
 **SQL · verified nos dados de teste.** Separa a lista de CNAEs secundários em linhas.
@@ -291,20 +277,6 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT * FROM socios_quality_flags L
 Referências: `socios_quality_flags`; colunas `socio_id`. Código: [receita](recipes/postgres/socios_quality_flags.sql).
 Teste: `TestRecipeSociosQualityFlags`.
 
-## Valores limpos por sócio
-
-**SQL · verified nos dados de teste.** Mantém valores crus e tratados do representante e da faixa etária.
-
-```bash
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/reference_domains_enriched.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/socios_quality_flags.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/socios_clean.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT * FROM socios_clean LIMIT 1;"
-```
-
-Referências: `socios_clean`; colunas `socio_id`. Código: [receita](recipes/postgres/socios_clean.sql).
-Teste: `TestRecipeSociosClean`.
-
 ## Detalhes por sócio
 
 **SQL · verified nos dados de teste.** Acrescenta descrições sem mudar os valores originais do sócio.
@@ -318,33 +290,6 @@ psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT * FROM socios_detalhe LIMIT 1
 
 Referências: `socios_detalhe`; colunas `socio_id`. Código: [receita](recipes/postgres/socios_detalhe.sql).
 Teste: `TestRecipeSociosDetalhe`.
-
-## Busca por nome
-
-**SQL · verified nos dados de teste.** Prepara busca por prefixo da razão social em matrizes ativas.
-
-```bash
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/empresas_busca_nome.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT * FROM empresas_busca_nome LIMIT 1;"
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT cnpj, razao_social FROM empresas_busca_nome WHERE razao_social LIKE 'A%' ORDER BY razao_social LIMIT 5;"
-```
-
-Referências: `empresas_busca_nome`; colunas `razao_social, uf, municipio_codigo, cnae_fiscal_principal`. Código: [receita](recipes/postgres/empresas_busca_nome.sql).
-Teste: `TestRecipeEmpresasBuscaNome`. Uso de índices não medido.
-
-## Totais para busca
-
-**SQL · verified nos dados de teste.** Calcula totais por UF, município e CNAE.
-
-```bash
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/empresas_busca_nome.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f recipes/postgres/empresas_busca_nome_counts.sql
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT * FROM empresas_busca_nome_counts LIMIT 1;"
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "SELECT uf, total FROM empresas_busca_nome_counts WHERE kind = 'uf' ORDER BY uf;"
-```
-
-Referências: `empresas_busca_nome_counts`; colunas `kind, uf, total`. Código: [receita](recipes/postgres/empresas_busca_nome_counts.sql).
-Teste: `TestRecipeEmpresasBuscaNomeCounts`. A receita assume um código de município por par UF/nome, mas não confere isso na fonte.
 
 ## Carregar Regimes Tributários (ECF)
 

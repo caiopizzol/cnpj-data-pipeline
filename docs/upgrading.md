@@ -9,7 +9,7 @@ Antes, a chave dependia de `cnpj_cpf_do_socio`, mas esse campo não é único na
 Para recarregar só `socios` e as receitas derivadas, troque `2026-05` pelo mês carregado no seu banco:
 
 ```bash
-psql "$DATABASE_URL" -c 'DROP TABLE IF EXISTS socios_clean, socios_quality_flags, socios CASCADE;'
+psql "$DATABASE_URL" -c 'DROP TABLE IF EXISTS socios_detalhe, socios_quality_flags, socios CASCADE;'
 psql "$DATABASE_URL" -f initial.sql
 psql "$DATABASE_URL" -c "DELETE FROM processed_files WHERE directory = '2026-05' AND filename ILIKE 'Socios%.zip';"
 just run --month 2026-05
