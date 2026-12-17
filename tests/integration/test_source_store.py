@@ -287,3 +287,31 @@ def test_postgres_nul_removal_can_be_traced(
         assert cur.fetchone() == ("ab",)
     (run,) = root.glob("run-*")
     assert traces(run)["CNAECSV.csv"] == [{"rule": "descricao.nul_byte", "first": 2, "last": 2}]
+
+
+@pytest.mark.parametrize("source_files", [{"Cnaes.zip": {"README.txt": "unexpected"}}])
+@pytest.mark.parametrize("keep", [True, False])
+def test_unrecognized_zip_kept_outside_cache(
+    source_server: tuple[str, Event, list[str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, keep: bool
+) -> None:
+    url, _, _ = source_server
+    root = tmp_path / "source"
+    cfg = Config(
+        database_url="",
+        base_url=url,
+        output_format="parquet",
+        parquet_output_dir=str(tmp_path / "out"),
+        temp_dir=str(tmp_path / "temp"),
+        keep_files=keep,
+    )
+    monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--source-dir", str(root)])
+    with pytest.raises(SystemExit):
+        main(cfg)
+    (run,) = root.glob("run-*")
+    meta = manifest(run)
+    assert meta["status"] == "failed"
+    archive = root / (meta["archives"]["Cnaes.zip"] + ".zip")
+    with ZipFile(archive) as original:
+        assert original.read("README.txt") == b"unexpected"
+    assert not list(Path(cfg.temp_dir).rglob("*.zip"))
+    assert not (tmp_path / "out/manifest.json").exists()
