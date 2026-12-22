@@ -1,9 +1,7 @@
 """Tests for database module."""
 
-from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
 from pathlib import Path
-from threading import Barrier
 from unittest.mock import MagicMock, patch
 
 import polars as pl
@@ -41,10 +39,6 @@ class DatabaseProbe(Database):
         context.__enter__ = MagicMock(return_value=cursor)
         mock_member(self.mock_conn, "cursor").return_value = context
         return cursor
-
-    @property
-    def truncated_tables(self) -> set[str]:
-        return self._truncated_tables
 
 
 @pytest.fixture
@@ -233,7 +227,7 @@ class TestClearProcessedFiles:
 class TestTruncateTable:
     """Test explicit table truncation for parallel processing."""
 
-    def test_truncates_and_tracks(self, connected_db: DatabaseProbe) -> None:
+    def test_truncates_and_commits(self, connected_db: DatabaseProbe) -> None:
         mock_cur = connected_db.mock_cursor()
 
         connected_db.truncate_tables({"socios", "empresas"})
@@ -241,17 +235,11 @@ class TestTruncateTable:
         mock_member(mock_cur, "execute").assert_called_once()
         assert statements(mock_cur)[-1] == "TRUNCATE TABLE empresas, socios"
         mock_member(connected_db.mock_conn, "commit").assert_called_once()
-        assert {"empresas", "socios"} <= connected_db.truncated_tables
 
     def test_truncate_nothing_skips_the_database(self, connected_db: DatabaseProbe) -> None:
         connected_db.truncate_tables(set())
 
         mock_member(connected_db.mock_conn, "cursor").assert_not_called()
-
-    def test_pre_truncated_constructor_param(self) -> None:
-        """Database should accept pre_truncated tables via constructor."""
-        db = DatabaseProbe("postgresql://test", pre_truncated={"empresas", "socios"})
-        assert db.truncated_tables == {"empresas", "socios"}
 
 
 class TestBulkUpsert:
@@ -291,81 +279,6 @@ class TestBulkUpsert:
 
         mock_member(connected_db.mock_conn, "rollback").assert_called_once()
         mock_member(connected_db.mock_conn, "commit").assert_not_called()
-
-
-class TestBulkInsert:
-    """Test bulk insert with TRUNCATE + COPY strategy."""
-
-    def test_skips_empty_dataframe(self, connected_db: DatabaseProbe) -> None:
-        df = pl.DataFrame({"col": []})
-
-        connected_db.bulk_insert(df, "test_table", ["col"])
-
-        mock_member(connected_db.mock_conn, "cursor").assert_not_called()
-
-    def test_truncates_on_first_batch(self, connected_db: DatabaseProbe) -> None:
-        df = pl.DataFrame({"codigo": ["001"]})
-        mock_cur = connected_db.mock_cursor()
-
-        connected_db.bulk_insert(df, "cnaes", ["codigo"])
-
-        calls = statements(mock_cur)
-        assert any("TRUNCATE" in c for c in calls)
-        mock_member(mock_cur, "copy_expert").assert_called_once()
-        mock_member(connected_db.mock_conn, "commit").assert_called_once()
-
-    def test_first_batches_for_distinct_tables_can_copy_concurrently(self, connected_db: DatabaseProbe) -> None:
-        other = DatabaseProbe(connected_db.database_url)
-        other.conn = MagicMock(spec_set=connection)
-        other.share_replacements(connected_db)
-        copying = Barrier(2, timeout=5)
-        batch = pl.DataFrame({"codigo": ["001"]})
-
-        def wait_for_other_table(*args: object) -> None:
-            copying.wait()
-
-        def copy_batch(db: DatabaseProbe, table: str) -> None:
-            cursor = db.mock_cursor()
-            mock_member(cursor, "copy_expert").side_effect = wait_for_other_table
-            db.bulk_insert(batch, table, ["codigo"])
-            assert statements(cursor).count(f"TRUNCATE TABLE {table}") == 1
-
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            first = pool.submit(copy_batch, connected_db, "cnaes")
-            second = pool.submit(copy_batch, other, "motivos")
-            first.result()
-            second.result()
-
-    def test_does_not_truncate_target_on_second_batch(self, connected_db: DatabaseProbe) -> None:
-        """The target table must only be truncated on the first batch.
-
-        On subsequent batches, the cross-batch-overlap fix routes through
-        a temp table - the target stays. The temp table itself is
-        truncated each call (TRUNCATE <temp_name>), which is fine; the
-        guarantee being asserted is that 'TRUNCATE TABLE <target>' does
-        not fire twice.
-        """
-        df = pl.DataFrame({"codigo": ["001"]})
-        mock_cur = connected_db.mock_cursor()
-
-        connected_db.bulk_insert(df, "cnaes", ["codigo"])
-        mock_cur.reset_mock()
-        connected_db.mock_conn.reset_mock()
-
-        connected_db.bulk_insert(df, "cnaes", ["codigo"])
-
-        calls = statements(mock_cur)
-        assert not any("TRUNCATE TABLE cnaes" in c for c in calls)
-
-    def test_rollback_on_error(self, connected_db: DatabaseProbe) -> None:
-        df = pl.DataFrame({"codigo": ["001"]})
-        mock_cur = connected_db.mock_cursor()
-        mock_member(mock_cur, "execute").side_effect = Exception("DB error")
-
-        with pytest.raises(Exception, match="DB error"):
-            connected_db.bulk_insert(df, "cnaes", ["codigo"])
-
-        mock_member(connected_db.mock_conn, "rollback").assert_called_once()
 
 
 class TestGetPrimaryKeys:

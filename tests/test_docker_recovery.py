@@ -73,7 +73,7 @@ def test_docker_recovers_incomplete_zip(
         assert "Layout drift" in failed.stderr, failed.stdout + failed.stderr
         with db.connect().cursor() as cur:
             cur.execute("SELECT cnpj_basico, razao_social FROM empresas")
-            assert cur.fetchall() == [("00000001", "Café Brasil")]
+            assert cur.fetchall() == []
         assert db.get_processed_files("2024-01") == set()
         db.connect().commit()
 

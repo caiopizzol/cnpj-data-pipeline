@@ -3,11 +3,9 @@
 import io
 import logging
 import time
-from _thread import LockType
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
-from threading import Lock
 
 import polars as pl
 import psycopg2
@@ -33,6 +31,15 @@ CREATE INDEX IF NOT EXISTS idx_regimes_tributarios_ano ON regimes_tributarios(an
 """
 
 
+_ARCHIVE = "stage_archive"
+_RECORD = "stage_record"
+Load = Callable[[pl.DataFrame, str, list[str]], None]
+
+
+def _stage(table: str) -> str:
+    return f"stage_{table}"
+
+
 def _text_column(row: tuple[object, ...]) -> str:
     match row:
         case (str() as value,):
@@ -44,13 +51,10 @@ def _text_column(row: tuple[object, ...]) -> str:
 class Database:
     """PostgreSQL database handler with temp table upsert."""
 
-    def __init__(self, database_url: str, pre_truncated: set[str] | None = None, retry_attempts: int = 3):
+    def __init__(self, database_url: str, retry_attempts: int = 3):
         self.database_url = database_url
         self.retry_attempts = retry_attempts
         self._pk_cache: dict[str, list[str]] = {}
-        self._replace_locks: dict[str, LockType] = {}
-        self._obsolete_files: dict[str, list[str]] = {}
-        self._truncated_tables: set[str] = set(pre_truncated) if pre_truncated else set()
         self.conn: connection | None = None
 
     def connect(self) -> connection:
@@ -210,7 +214,6 @@ class Database:
         with conn.cursor() as cur:
             cur.execute(f"TRUNCATE TABLE {', '.join(sorted(table_names))}")
             conn.commit()
-        self._truncated_tables.update(table_names)
 
     def other_month_files(self, directory: str) -> set[str]:
         with self.connect().cursor() as cur:
@@ -221,16 +224,129 @@ class Database:
             )
             return {_text_column(row) for row in cur.fetchall()}
 
-    def prepare_replacement(self, resumed: set[str], obsolete: dict[str, list[str]]) -> None:
-        """Retire old completion records only when the corresponding table is replaced."""
-        self._truncated_tables.update(resumed)
-        self._obsolete_files = obsolete
+    def prepare_stage(self, table: str, directory: str, *, discard: bool) -> set[str]:
+        """Return the archives an interrupted run already staged for this month.
 
-    def share_replacements(self, parent: "Database") -> None:
-        """Coordinate the first committed batch across independent worker connections."""
-        self._replace_locks = parent._replace_locks
-        self._obsolete_files = parent._obsolete_files
-        self._truncated_tables = parent._truncated_tables
+        The stage is unlogged. PostgreSQL empties it after a server crash, so lost archives are not reported.
+        """
+        prefix = f"{directory}/"
+        with self.connect() as conn, conn.cursor() as cur:
+            self._require_replaceable(cur, table)
+            cur.execute("SELECT to_regclass(%s) IS NOT NULL", (_stage(table),))
+            if cur.fetchone() == (True,):
+                staged = self._staged_archives(cur, table)
+                if not discard and staged and all(name.startswith(prefix) for name in staged):
+                    return {name.removeprefix(prefix) for name in staged}
+                cur.execute(f"DROP TABLE {_stage(table)}")
+            cur.execute(
+                f"CREATE UNLOGGED TABLE {_stage(table)} "
+                f"(LIKE {table} INCLUDING DEFAULTS, {_ARCHIVE} TEXT NOT NULL, {_RECORD} BIGINT NOT NULL)"
+            )
+        return set()
+
+    def _require_replaceable(self, cur: cursor, table: str) -> None:
+        """Fail before downloading if publishing cannot truncate the table. Takes no lock that blocks readers."""
+        cur.execute(
+            "SELECT DISTINCT conrelid::regclass::text FROM pg_constraint "
+            "WHERE confrelid = %s::regclass AND contype = 'f' AND conrelid <> confrelid ORDER BY 1",
+            (table,),
+        )
+        if referencing := [_text_column(row) for row in cur.fetchall()]:
+            raise RuntimeError(f"Cannot replace {table}: foreign keys in {', '.join(referencing)} reference it")
+        cur.execute("SELECT has_table_privilege(%s, 'TRUNCATE')", (table,))
+        if cur.fetchone() != (True,):
+            raise RuntimeError(f"Cannot replace {table}: the database role needs the TRUNCATE privilege")
+        if not self._get_primary_keys(cur, table):
+            raise RuntimeError(f"Cannot replace {table}: it has no primary key")
+
+    def _staged_archives(self, cur: cursor, table: str) -> set[str]:
+        cur.execute(f"SELECT DISTINCT {_ARCHIVE} FROM {_stage(table)}")
+        return {_text_column(row) for row in cur.fetchall()}
+
+    @contextmanager
+    def staged_archive(self, table: str, directory: str, archive: str) -> Generator[Load]:
+        """Stage one whole archive or nothing, so its presence means that it is complete."""
+        with self.connect() as conn, conn.cursor() as cur:
+            records = 0
+
+            def stage(df: pl.DataFrame, table_name: str, columns: list[str]) -> None:
+                nonlocal records
+                if table_name != table:
+                    raise ValueError(f"Expected {table} records in {archive}, got {table_name}")
+                batch = df.select(columns).with_columns(
+                    pl.lit(f"{directory}/{archive}").alias(_ARCHIVE),
+                    pl.int_range(records, records + df.height).alias(_RECORD),
+                )
+                self._copy_dataframe(cur, batch, _stage(table), batch.columns)
+                records += df.height
+
+            yield stage
+
+    def publish_stage(
+        self, table: str, directory: str, columns: list[str], archives: list[str], obsolete: list[str]
+    ) -> None:
+        """Replace the table contents and completion records in one transaction.
+
+        The table keeps its identity, so views, grants and constraints survive. Readers wait during
+        the transaction and then see the complete month. The last record of a repeated key wins.
+        As after any TRUNCATE, a snapshot taken before the commit sees an empty table. Prepared statements
+        and STABLE functions take theirs before they wait.
+        Deferred constraints are checked before the indexes because CREATE INDEX rejects pending checks.
+        """
+        sources = [f"{directory}/{archive}" for archive in archives]
+        names = ", ".join(f'"{column}"' for column in columns)
+        with self.connect() as conn, conn.cursor() as cur:
+            keys = ", ".join(f'"{key}"' for key in self._get_primary_keys(cur, table))
+            if missing := set(sources) - self._staged_archives(cur, table):
+                raise RuntimeError(f"Incomplete stage for {table}, missing: {', '.join(sorted(missing))}")
+            cur.execute(f"TRUNCATE TABLE {table}")
+            indexes = self._drop_rebuildable_indexes(cur, table)
+            cur.execute(
+                f"INSERT INTO {table} ({names}) SELECT DISTINCT ON ({keys}) {names} FROM {_stage(table)} "
+                f"WHERE {_ARCHIVE} = ANY(%s) ORDER BY {keys}, {_ARCHIVE} DESC, {_RECORD} DESC",
+                (sources,),
+            )
+            cur.execute("SET CONSTRAINTS ALL IMMEDIATE")
+            for definition in indexes:
+                cur.execute(definition)
+            cur.execute(f"DROP TABLE {_stage(table)}")
+            cur.execute(
+                "DELETE FROM processed_files WHERE directory ~ '^[0-9]{4}-[0-9]{2}$' AND filename = ANY(%s)",
+                (archives + obsolete,),
+            )
+            cur.executemany(
+                "INSERT INTO processed_files (directory, filename) VALUES (%s, %s)",
+                [(directory, archive) for archive in archives],
+            )
+
+    def _drop_rebuildable_indexes(self, cur: cursor, table: str) -> list[str]:
+        """Drop plain indexes and return their definitions.
+
+        Partitioned indexes, those with settings that a definition omits, and those that this role
+        could not create again stay live.
+        """
+        cur.execute(
+            """
+            SELECT i.indexrelid::regclass::text, pg_get_indexdef(i.indexrelid)
+            FROM pg_index i
+            JOIN pg_class c ON c.oid = i.indexrelid
+            JOIN pg_class t ON t.oid = i.indrelid
+            WHERE i.indrelid = %s::regclass AND pg_has_role(t.relowner, 'USAGE')
+            AND has_schema_privilege(c.relnamespace, 'CREATE') AND c.relkind = 'i' AND NOT c.relispartition
+            AND i.indisvalid AND NOT i.indisunique AND NOT i.indisclustered AND c.reltablespace = 0
+            AND obj_description(c.oid, 'pg_class') IS NULL
+            AND NOT EXISTS (SELECT FROM pg_constraint WHERE conindid = i.indexrelid)
+            AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = i.indexrelid AND attstattarget >= 0)
+            ORDER BY 1
+            """,
+            (table,),
+        )
+        indexes: list[tuple[object, ...]] = cur.fetchall()
+        definitions: list[str] = []
+        for name, definition in indexes:
+            cur.execute(f"DROP INDEX {name}")
+            definitions.append(str(definition))
+        return definitions
 
     def bulk_upsert(self, df: pl.DataFrame, table_name: str, columns: list[str]):
         """Bulk upsert using temp table + COPY."""
@@ -258,33 +374,6 @@ class Database:
             conn.rollback()
             logger.error(f"Error: {table_name}: {e}")
             raise
-
-    def bulk_insert(self, df: pl.DataFrame, table_name: str, columns: list[str]):
-        """Truncate once, then use the duplicate-safe upsert path for every batch."""
-        if df.is_empty():
-            return
-
-        with self._replace_locks.setdefault(table_name, Lock()):
-            if table_name not in self._truncated_tables:
-                conn = self.connect()
-                try:
-                    with conn.cursor() as cur:
-                        cur.execute(f"TRUNCATE TABLE {table_name}")
-                        if obsolete := self._obsolete_files.get(table_name):
-                            cur.execute(
-                                "DELETE FROM processed_files WHERE directory ~ '^[0-9]{4}-[0-9]{2}$' "
-                                "AND filename = ANY(%s)",
-                                (obsolete,),
-                            )
-                    self.bulk_upsert(df, table_name, columns)
-                except Exception:
-                    conn.rollback()
-                    raise
-                self._truncated_tables.add(table_name)
-                logger.info(f"Truncated {table_name}")
-                return
-
-        self.bulk_upsert(df, table_name, columns)
 
     def _copy_dataframe(self, cur: cursor, df: pl.DataFrame, table_name: str, columns: list[str]):
         """COPY a DataFrame to the supplied destination table using Polars CSV."""

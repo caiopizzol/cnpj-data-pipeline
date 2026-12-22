@@ -21,7 +21,7 @@ import shlex
 import subprocess
 import sys
 from collections import Counter
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 from dataclasses import dataclass
@@ -36,7 +36,7 @@ from tqdm import tqdm
 
 from config import Config, ParquetOutput, PostgresOutput
 from downloader import Downloader, RemoteFile
-from file_types import ECF_ZIP_PREFIXES, FILE_MAPPINGS, get_zip_file_type
+from file_types import ECF_ZIP_PREFIXES, FILE_MAPPINGS, OUTPUT_COLUMNS, get_zip_file_type
 from file_types import get_file_priority as get_file_priority
 from file_types import group_files_by_dependency as group_files_by_dependency
 from processor import process_file
@@ -45,7 +45,7 @@ from source_store import SourceStore, private_directory
 if TYPE_CHECKING:
     import polars as pl
 
-    from database import Database
+    from database import Database, Load
     from monthly_keys import MonthlyKeys
     from parquet_writer import ParquetWriter
 
@@ -193,12 +193,14 @@ class InputRun:
                 members = self.members.setdefault(archive, {})
                 members[path.name] = {"rows": count, "changes": changes}
 
-    def finish(self, report: dict[str, object] | None, hashes: dict[str, str], files: list[str]) -> None:
+    def finish(
+        self, report: dict[str, object] | None, hashes: dict[str, str], files: list[str], *, published: bool = False
+    ) -> None:
         counts = self.keys.summary() if self.keys else {}
         if report is None:
             return
         report.update(
-            status="loaded" if self.members else "unchanged",
+            status="loaded" if self.members or published else "unchanged",
             archives={name: {"sha256": hashes[name], "members": members} for name, members in self.members.items()},
             skipped=sorted(name for name in files if name not in self.members and get_zip_file_type(name) is not None),
             keys=counts,
@@ -210,21 +212,25 @@ def pg_worker(
     directory: str,
     downloader: Downloader,
     cfg: PostgresOutput,
-    pre_truncated: set[str] | None = None,
     tracking_directory: str | None = None,
-    replace_from: "Database | None" = None,
     monthly: InputRun | None = None,
+    stage_table: str | None = None,
 ) -> None:
     """Worker: download, process, and load one file to PostgreSQL."""
     from database import Database
 
     state_directory = directory if tracking_directory is None else tracking_directory
-    db = Database(cfg.database_url, pre_truncated=pre_truncated, retry_attempts=cfg.retry_attempts)
-    if replace_from is not None:
-        db.share_replacements(replace_from)
+    db = Database(cfg.database_url, retry_attempts=cfg.retry_attempts)
     try:
         paths = downloader.download_file(directory, zip_filename)
-        load_postgres_archive(SourceArchive.from_paths(zip_filename, paths), state_directory, db, cfg, monthly=monthly)
+        load_postgres_archive(
+            SourceArchive.from_paths(zip_filename, paths),
+            state_directory,
+            db,
+            cfg,
+            monthly=monthly,
+            stage_table=stage_table,
+        )
     except Exception as e:
         logger.error(f"Error processing {zip_filename}: {e}")
         raise
@@ -274,10 +280,15 @@ def load_postgres_archive(
     cfg: PostgresOutput,
     progress: Callable[[int], None] | None = None,
     monthly: InputRun | None = None,
+    stage_table: str | None = None,
 ) -> None:
-    for path in archive.paths:
-        load_postgres_csv(path, db, cfg, archive.filename, monthly or InputRun(directory, None), progress)
-    db.mark_processed(directory, archive.filename)
+    """Load every member. Staged archives count as processed only when their table is published."""
+    loader = db.staged_archive(stage_table, directory, archive.filename) if stage_table else nullcontext(db.bulk_upsert)
+    with loader as load:
+        for path in archive.paths:
+            load_postgres_csv(path, load, cfg, archive.filename, monthly or InputRun(directory, None), progress)
+    if stage_table is None:
+        db.mark_processed(directory, archive.filename)
     if not cfg.keep_files:
         for path in archive.paths:
             path.unlink(missing_ok=True)
@@ -285,14 +296,13 @@ def load_postgres_archive(
 
 def load_postgres_csv(
     csv_path: Path,
-    db: "Database",
+    load: "Load",
     cfg: PostgresOutput,
     filename: str,
     monthly: InputRun,
     progress: Callable[[int], None] | None = None,
 ) -> None:
     rows = 0
-    load = db.bulk_insert if cfg.loading_strategy == "replace" else db.bulk_upsert
     for batch, table_name, columns in monthly.batches(filename, csv_path, cfg):
         load(batch, table_name, columns)
         rows += len(batch)
@@ -329,7 +339,9 @@ def write_parquet_csv(
         csv_path.unlink()
 
 
-def wait_for_workers(futures: dict[Future[None], str], failure_message: str) -> None:
+def wait_for_workers(
+    futures: dict[Future[None], str], failure_message: str, done: Callable[[str], None] | None = None
+) -> None:
     failed = False
     with tqdm(total=len(futures), desc="Processing", unit="file") as pbar:
         for future in as_completed(futures):
@@ -338,6 +350,9 @@ def wait_for_workers(futures: dict[Future[None], str], failure_message: str) -> 
                 future.result()
             except Exception:
                 failed = True
+            else:
+                if done is not None:
+                    done(futures[future])
             pbar.update(1)
     if failed:
         raise RuntimeError(failure_message)
@@ -522,29 +537,77 @@ def run_ecf_postgres(
         report.update(status="loaded", release=directory, archives=evidence, **totals)
 
 
-def replacement_progress(db: "Database", directory: str, *, force: bool) -> set[str]:
-    """A table with markers from several months cannot be resumed safely."""
+class Replacement:
+    """Stage every pending archive of a table, then publish them together."""
+
+    def __init__(self, db: "Database", directory: str, kind: str, archives: list[str], obsolete: list[str]) -> None:
+        self.db = db
+        self.directory = directory
+        self.table = FILE_MAPPINGS[kind]
+        self.columns = OUTPUT_COLUMNS[kind]
+        self.archives = archives
+        self.obsolete = obsolete
+        self.missing: set[str] = set()
+
+    def prepare(self, *, discard: bool) -> None:
+        self.missing = set(self.archives) - self.db.prepare_stage(self.table, self.directory, discard=discard)
+
+    def staged(self, archive: str) -> None:
+        self.missing.discard(archive)
+        self.publish_if_complete()
+
+    def publish_if_complete(self) -> None:
+        """Reconnect first. While workers stage on their own connections, this one can sit idle for hours."""
+        if not self.missing:
+            logger.info(f"Publishing {self.table}; readers wait until it finishes")
+            self.db.disconnect()
+            self.db.publish_stage(self.table, self.directory, self.columns, self.archives, self.obsolete)
+
+
+def plan_replacements(
+    db: "Database", directory: str, files: list[str], *, force: bool
+) -> tuple[set[str], list[Replacement]]:
+    """Return completed files and the tables to replace.
+
+    A table that this month already replaced only receives its new archives. One with markers from
+    several months cannot be resumed safely, so all of its archives are loaded again.
+    """
     obsolete: dict[str, list[str]] = {}
     for name in db.other_month_files(directory):
         if kind := get_zip_file_type(name):
-            obsolete.setdefault(FILE_MAPPINGS[kind], []).append(name)
+            obsolete.setdefault(kind, []).append(name)
 
-    resumed: set[str] = set()
-    completed: set[str] = set()
+    completed: dict[str, list[str]] = {}
     conflicting: list[str] = []
-    for name in db.get_processed_files(directory):
+    loaded = db.get_processed_files(directory)
+    for name in loaded:
         if kind := get_zip_file_type(name):
-            table = FILE_MAPPINGS[kind]
-            if table in obsolete:
-                obsolete[table].append(name)
+            if kind in obsolete:
+                obsolete[kind].append(name)
                 conflicting.append(name)
             elif not force:
-                resumed.add(table)
-                completed.add(name)
+                completed.setdefault(kind, []).append(name)
+
+    listed = {get_zip_file_type(name) for name in files}
+    if missing := sorted(name for name in loaded - set(files) if get_zip_file_type(name) in listed - completed.keys()):
+        raise ValueError(
+            f"Incomplete listing, missing archives already loaded for {directory}: {', '.join(missing)}. "
+            "Retry when the listing is complete. If the source removed them, delete their processed_files rows."
+        )
+
+    archives: dict[str, list[str]] = {}
+    for name in files:
+        if (kind := get_zip_file_type(name)) and kind not in completed:
+            names = archives.setdefault(kind, [])
+            if name in names:
+                raise ValueError(f"Duplicate archive in listing: {name}")
+            names.append(name)
+    replacements = [Replacement(db, directory, kind, names, obsolete.get(kind, [])) for kind, names in archives.items()]
+    for replacement in replacements:
+        replacement.prepare(discard=force)
     if force:
         db.clear_processed_files(directory, keep=conflicting)
-    db.prepare_replacement(resumed, obsolete)
-    return completed
+    return {name for names in completed.values() for name in names}, replacements
 
 
 def run_postgres(
@@ -555,17 +618,24 @@ def run_postgres(
     config: PostgresOutput,
     tracking_directory: str | None = None,
     monthly: InputRun | None = None,
+    replacements: Sequence[Replacement] = (),
 ) -> None:
     state_directory = directory if tracking_directory is None else tracking_directory
-    file_groups = group_files_by_dependency(pending_files)
+    targets = {name: replacement for replacement in replacements for name in replacement.archives}
+    for replacement in replacements:
+        replacement.publish_if_complete()
+    waiting = [name for name in pending_files if name not in targets or name in targets[name].missing]
     workers = config.process_workers
 
-    for group_files in file_groups:
+    def loaded(name: str) -> None:
+        if name in targets:
+            targets[name].staged(name)
+
+    for group_files in group_files_by_dependency(waiting):
         if not group_files:
             continue
 
         if workers > 1:
-            replace_from = db if config.loading_strategy == "replace" else None
             logger.info(f"Processing {len(group_files)} files with {workers} workers...")
             with ThreadPoolExecutor(max_workers=workers) as executor:
                 futures = {
@@ -576,12 +646,12 @@ def run_postgres(
                         downloader,
                         config,
                         tracking_directory=state_directory,
-                        replace_from=replace_from,
                         monthly=monthly,
+                        stage_table=targets[f].table if f in targets else None,
                     ): f
                     for f in group_files
                 }
-                wait_for_workers(futures, "One or more workers failed, aborting to prevent data corruption")
+                wait_for_workers(futures, "One or more workers failed, aborting to prevent data corruption", loaded)
         else:
             file_iterator = downloader.download_archives(directory, group_files)
             with (
@@ -598,7 +668,9 @@ def run_postgres(
                             config,
                             lambda rows: pbar.set_postfix_str(f"{zip_filename[:20]} {rows:,} rows"),
                             monthly=monthly,
+                            stage_table=targets[zip_filename].table if zip_filename in targets else None,
                         )
+                        loaded(zip_filename)
 
                     except Exception as e:
                         logger.error(f"Error: {zip_filename}: {e}")
@@ -813,11 +885,12 @@ def main(cfg: Config | None = None) -> None:
                 )
                 logger.info(f"Parquet mode: output to {output.parquet_output_dir}")
 
+            replacements: list[Replacement] = []
             if db and isinstance(output, PostgresOutput):
                 if is_force:
                     logger.info(f"Force mode: reprocessing files for {tracking_directory}")
                 if output.loading_strategy == "replace":
-                    processed = replacement_progress(db, tracking_directory, force=is_force)
+                    processed, replacements = plan_replacements(db, tracking_directory, all_files, force=is_force)
                 else:
                     if is_force:
                         db.clear_processed_files(tracking_directory)
@@ -862,11 +935,12 @@ def main(cfg: Config | None = None) -> None:
                     output,
                     tracking_directory=tracking_directory,
                     monthly=inputs,
+                    replacements=replacements,
                 )
             else:
                 raise RuntimeError("No output selected")
 
-            inputs.finish(report, hashes, all_files)
+            inputs.finish(report, hashes, all_files, published=bool(replacements))
             logger.info("Done!")
 
         except Exception as e:

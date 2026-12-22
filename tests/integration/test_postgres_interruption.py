@@ -30,15 +30,22 @@ cfg = Config(**json.loads(config))
 sys.argv = ['cnpj-pipeline', '--month', '2024-01']
 original = main.process_file
 
+def finished(db):
+    if cfg.loading_strategy == 'upsert':
+        return db.get_processed_files('2024-01')
+    with db.connect() as conn, conn.cursor() as cur:
+        cur.execute("SELECT DISTINCT split_part(stage_archive, '/', 2) FROM stage_socios")
+        return {row[0] for row in cur.fetchall()}
+
 def interrupted(path, batch_size, **options):
     for batch in original(path, batch_size, **options):
         yield batch
         if interrupt == 'yes' and path.name == '1.SOCIOCSV.csv':
-            # The yielded batch has committed. Let the other worker finish shard 0.
+            # The yielded batch was loaded. Let the other worker finish shard 0.
             db = Database(cfg.database_url)
             try:
                 deadline = time.monotonic() + 20
-                while 'Socios0.zip' not in db.get_processed_files('2024-01'):
+                while 'Socios0.zip' not in finished(db):
                     if time.monotonic() > deadline:
                         raise TimeoutError('First shard did not complete')
                     time.sleep(0.01)
@@ -107,8 +114,12 @@ def test_killed_pipeline_replays_like_uninterrupted_load(
 
     killed = subprocess.run([*command, "yes"], capture_output=True, timeout=60)
     assert killed.returncode == -signal.SIGKILL, killed.stderr.decode()
-    assert 1000 < len(snapshot()) < len(expected)
-    assert empty_db.get_processed_files("2024-01") == {"Socios0.zip"}
+    if strategy == "upsert":
+        assert 1000 < len(snapshot()) < len(expected)
+        assert empty_db.get_processed_files("2024-01") == {"Socios0.zip"}
+    else:
+        assert snapshot() == []
+        assert empty_db.get_processed_files("2024-01") == set()
     empty_db.connect().commit()
 
     downloads.clear()
