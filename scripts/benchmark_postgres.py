@@ -12,7 +12,7 @@ import platform
 import resource
 import sys
 from collections.abc import Generator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from importlib.metadata import version
 from pathlib import Path
 from time import perf_counter
@@ -25,7 +25,7 @@ from psycopg2.extensions import make_dsn
 
 from config import Config
 from database import Database
-from file_types import get_file_type
+from file_types import FILE_MAPPINGS, get_file_type
 from parquet_writer import read_pipeline_version
 from processor import process_file
 from scripts.benchmark_pipeline import sha256
@@ -84,7 +84,8 @@ def measure(source: Path, output: Path, batch_size: int, strategy: str, admin_ur
         raise ValueError("Batch size must be positive")
     if strategy not in ("upsert", "replace"):
         raise ValueError("Strategy must be upsert or replace")
-    if get_file_type(source.name) is None:
+    file_type = get_file_type(source.name)
+    if file_type is None:
         raise ValueError("Unknown source file type; keep the Receita filename suffix")
     input_hash = sha256(source)
     with source.open(encoding="iso-8859-1", newline="") as file:
@@ -106,14 +107,19 @@ def measure(source: Path, output: Path, batch_size: int, strategy: str, admin_ur
                     raise RuntimeError("Unexpected PostgreSQL setting")
                 settings[name] = {"value": value, "unit": unit}
         db.connect().commit()
-        load = db.bulk_upsert if strategy == "upsert" else db.bulk_insert
         processing = writing = 0.0
         rows = batch_count = 0
         table = ""
         columns: list[str] = []
         cpu_before = resource.getrusage(resource.RUSAGE_SELF)
         started = perf_counter()
-        with closing(process_file(source, batch_size=batch_size)) as batches:
+        target = FILE_MAPPINGS[file_type]
+        if strategy == "replace":
+            db.prepare_stage(target, "benchmark", discard=True)
+            loader = db.staged_archive(target, "benchmark", source.name)
+        else:
+            loader = nullcontext(db.bulk_upsert)
+        with loader as load, closing(process_file(source, batch_size=batch_size)) as batches:
             while True:
                 stage = perf_counter()
                 item = next(batches, None)
@@ -126,6 +132,10 @@ def measure(source: Path, output: Path, batch_size: int, strategy: str, admin_ur
                 writing += perf_counter() - stage
                 rows += batch.height
                 batch_count += 1
+        if strategy == "replace":
+            stage = perf_counter()
+            db.publish_stage(table, "benchmark", columns, [source.name], [])
+            writing += perf_counter() - stage
         elapsed = perf_counter() - started
         usage = resource.getrusage(resource.RUSAGE_SELF)
         if rows != expected_rows:

@@ -617,69 +617,6 @@ class TestPgWorker:
         assert not csv_file.exists()
 
     @patch("database.Database")
-    @patch("main.process_file")
-    def test_uses_bulk_insert_for_replace(
-        self, mock_process_file: MagicMock, mock_db_cls: MagicMock, tmp_path: Path
-    ) -> None:
-        """pg_worker should use bulk_insert when loading_strategy is replace."""
-        csv_file = tmp_path / "CNAECSV.D51213"
-        csv_file.write_text("data")
-
-        mock_downloader = MagicMock(spec_set=Downloader)
-        mock_member(mock_downloader, "download_file").return_value = [csv_file]
-
-        mock_db = MagicMock(spec_set=Database)
-        mock_db_cls.return_value = mock_db
-
-        cfg = Config(database_url="postgresql://test")
-        cfg = replace(
-            cfg, database_url="postgresql://test", loading_strategy="replace", batch_size=500000, keep_files=False
-        )
-
-        mock_process_file.return_value = iter([(pl.DataFrame({"codigo": ["001"]}), "cnaes", ["codigo"])])
-
-        output = cfg.destination()
-        assert isinstance(output, PostgresOutput)
-        pg_worker("Cnaes.zip", "2024-01", mock_downloader, output)
-
-        mock_member(mock_db, "bulk_insert").assert_called_once()
-        mock_member(mock_db, "bulk_upsert").assert_not_called()
-
-    @patch("database.Database")
-    @patch("main.process_file")
-    def test_passes_pre_truncated_to_database(
-        self, mock_process_file: MagicMock, mock_db_cls: MagicMock, tmp_path: Path
-    ) -> None:
-        """pg_worker should pass pre_truncated to Database constructor."""
-        csv_file = tmp_path / "CNAECSV.D51213"
-        csv_file.write_text("data")
-
-        mock_downloader = MagicMock(spec_set=Downloader)
-        mock_member(mock_downloader, "download_file").return_value = [csv_file]
-
-        mock_db = MagicMock(spec_set=Database)
-        mock_db_cls.return_value = mock_db
-
-        cfg = Config(database_url="postgresql://test")
-        cfg = replace(
-            cfg,
-            database_url="postgresql://test",
-            loading_strategy="replace",
-            batch_size=500000,
-            keep_files=False,
-            retry_attempts=3,
-            retry_delay=5,
-        )
-
-        mock_process_file.return_value = iter([(pl.DataFrame({"codigo": ["001"]}), "cnaes", ["codigo"])])
-
-        output = cfg.destination()
-        assert isinstance(output, PostgresOutput)
-        pg_worker("Cnaes.zip", "2024-01", mock_downloader, output, pre_truncated={"cnaes"})
-
-        mock_db_cls.assert_called_once_with("postgresql://test", pre_truncated={"cnaes"}, retry_attempts=3)
-
-    @patch("database.Database")
     def test_disconnects_on_error(self, mock_db_cls: MagicMock) -> None:
         """pg_worker should always call db.disconnect(), even on error."""
         mock_downloader = MagicMock(spec_set=Downloader)
@@ -869,49 +806,6 @@ class TestParallelProcessing:
 
 
 class TestPreTruncation:
-    """Test when parallel workers can truncate tables."""
-
-    @patch("main.pg_worker")
-    @patch("database.Database")
-    @patch("main.Downloader")
-    @patch("main.parse_args")
-    def test_replace_strategy_defers_truncation(
-        self,
-        mock_args: MagicMock,
-        mock_downloader_cls: MagicMock,
-        mock_db_cls: MagicMock,
-        mock_pg_worker: MagicMock,
-        cfg: Config,
-    ) -> None:
-        """Parallel replace coordinates truncation at the first valid batch."""
-        mock_args.return_value = MagicMock(list=False, month=None, force=False)
-        cfg = replace(
-            cfg,
-            output_format="postgres",
-            database_url="postgresql://test",
-            batch_size=500000,
-            keep_files=False,
-            process_workers=2,
-            loading_strategy="replace",
-        )
-
-        mock_downloader = MagicMock(spec_set=Downloader)
-        mock_member(mock_downloader, "get_latest_directory").return_value = "2024-01"
-        mock_member(mock_downloader, "get_directory_files").return_value = ["Empresas0.zip", "Empresas1.zip"]
-        mock_downloader_cls.return_value = mock_downloader
-
-        mock_db = MagicMock(spec_set=Database)
-        mock_member(mock_db, "get_processed_files").return_value = set()
-        mock_db_cls.return_value = mock_db
-        mock_pg_worker.return_value = None
-
-        main(cfg=cfg)
-
-        mock_member(mock_db, "truncate_tables").assert_not_called()
-        assert mock_pg_worker.call_count == 2
-        for call in mock_pg_worker.call_args_list:
-            assert call.kwargs["replace_from"] is mock_db
-
     @patch("main.pg_worker")
     @patch("database.Database")
     @patch("main.Downloader")

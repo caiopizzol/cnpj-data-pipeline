@@ -44,7 +44,7 @@ Consulte `just run --help` para as opções e `just --list` para os comandos. Ve
 ## Antes de atualizar
 
 - [Migre bancos antigos e receitas removidas](docs/upgrading.md) antes de repetir a carga.
-- Use um destino separado se os leitores precisarem da versão completa durante a carga mensal. `LOADING_STRATEGY=replace` esvazia tabelas inteiras e uma falha pode deixar dados parciais. Na ECF, essa estratégia bloqueia leituras durante a publicação.
+- Com `LOADING_STRATEGY=replace`, cada tabela mantém o mês anterior até o novo ficar completo, e as leituras esperam durante a troca. As tabelas trocam de mês em momentos diferentes. Use um destino separado se os leitores precisarem de todas no mesmo mês. Confira o espaço em disco e as permissões em [.env.example](.env.example).
 - Para isolar um schema, crie-o antes e deixe apenas ele no `search_path`. Incluir `public` pode fazer a carga reutilizar tabelas antigas. No shell, use aspas em URLs com parâmetros, como `DATABASE_URL='postgres://user:pass@host:5432/cnpj?sslmode=require&options=-c%20search_path%3Dcnpj'`.
 - Se a Receita corrigir a ECF sem mudar os metadados dos arquivos, rode `just run --ecf --force`. Para gerar de novo o relatório após a gravação no PostgreSQL, rode `just run --ecf --force --ecf-report ecf.json`.
 

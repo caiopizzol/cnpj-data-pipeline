@@ -1,5 +1,6 @@
 """A ZIP is complete only after every member loads successfully."""
 
+from collections.abc import Generator
 from pathlib import Path
 from threading import Event
 
@@ -9,6 +10,9 @@ import pytest
 from config import Config, LoadingStrategy
 from database import Database
 from main import main
+from processor import process_file
+
+Batches = Generator[tuple[pl.DataFrame, str, list[str]], None, None]
 
 
 @pytest.fixture
@@ -48,23 +52,21 @@ def test_retry_replays_zip_after_second_member_fails(
         retry_attempts=1,
         keep_files=keep_files,
     )
-    method = "bulk_insert" if strategy == "replace" else "bulk_upsert"
-    original = Database.bulk_insert if strategy == "replace" else Database.bulk_upsert
 
-    def fail_second_member(db: Database, frame: pl.DataFrame, table: str, columns: list[str]) -> None:
-        if frame["cnpj_basico"][0] == "00000002":
+    def fail_second_member(path: Path, batch_size: int, **_options: object) -> Batches:
+        if path.name.startswith("1."):
             raise OSError("Second CSV failed")
-        original(db, frame, table, columns)
+        yield from process_file(path, batch_size)
 
     with monkeypatch.context() as fault:
-        fault.setattr(Database, method, fail_second_member)
+        fault.setattr("main.process_file", fail_second_member)
         with pytest.raises(SystemExit) as error:
             main(cfg)
         assert error.value.code == 1
 
     with empty_db.connect().cursor() as cur:
         cur.execute("SELECT cnpj_basico FROM empresas")
-        assert cur.fetchall() == [("00000001",)]
+        assert cur.fetchall() == ([("00000001",)] if strategy == "upsert" else [])
     assert empty_db.get_processed_files("2024-01") == set()
     empty_db.connect().commit()
 

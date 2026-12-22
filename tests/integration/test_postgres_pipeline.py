@@ -61,7 +61,10 @@ def test_postgres_retry_loads_only_pending_files(
         main(cfg)
     assert error.value.code == 1
     assert sorted(downloads) == ["/2024-01/Cnaes.zip", "/2024-01/Empresas0.zip", "/2024-01/Empresas1.zip"]
-    assert_database_state(1, ["Cnaes.zip", "Empresas0.zip"])
+    if strategy == "upsert":
+        assert_database_state(1, ["Cnaes.zip", "Empresas0.zip"])
+    else:
+        assert_database_state(0, ["Cnaes.zip"])
 
     downloads.clear()
     fail_second_shard.clear()

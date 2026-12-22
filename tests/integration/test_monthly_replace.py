@@ -4,6 +4,7 @@ from pathlib import Path
 from threading import Event
 from unittest.mock import patch
 
+import msgspec
 import pytest
 
 from config import Config
@@ -143,3 +144,39 @@ def test_return_to_previous_month_replays_replaced_shards(
     assert empty_db.get_processed_files("2024-01") == {"Empresas0.zip", "Empresas1.zip"}
     assert empty_db.get_processed_files("2024-02") == {"Empresas0.zip"}
     load("2024-02", ["Empresas0.zip"])
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_retry_publishes_a_fully_staged_month_without_downloading(
+    workers: int,
+    source_server: tuple[str, Event, list[str]],
+    empty_db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url, _, downloads = source_server
+    report = tmp_path / "report.json"
+    monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--month", "2024-01", "--monthly-report", str(report)])
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    cfg = Config(
+        database_url=empty_db.database_url,
+        base_url=url,
+        share_token="test",
+        temp_dir=str(tmp_path / "downloads"),
+        loading_strategy="replace",
+        process_workers=workers,
+        retry_attempts=1,
+    )
+    with patch.object(Database, "publish_stage", side_effect=OSError("connection lost")):
+        with pytest.raises(SystemExit):
+            main(cfg)
+    assert downloads == ["/2024-01/Empresas1.zip"]
+
+    downloads.clear()
+    main(cfg)
+
+    assert downloads == []
+    assert empty_db.get_processed_files("2024-01") == {"Empresas1.zip"}
+    result = msgspec.json.decode(report.read_bytes(), type=dict[str, object])
+    assert (result["status"], result["skipped"]) == ("loaded", ["Empresas1.zip"])
