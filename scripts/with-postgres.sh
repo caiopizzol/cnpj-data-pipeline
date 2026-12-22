@@ -2,7 +2,7 @@
 set -eu
 
 container=
-trap 'if [ -n "$container" ]; then docker rm -f "$container" >/dev/null; fi' EXIT
+trap 'if [ -n "$container" ]; then docker rm -fv "$container" >/dev/null; fi' EXIT
 trap 'exit 1' HUP INT TERM
 
 container=$(docker run --rm -d -p 127.0.0.1::5432 -e POSTGRES_PASSWORD=postgres postgres:16-alpine)
