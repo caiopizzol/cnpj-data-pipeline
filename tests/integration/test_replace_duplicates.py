@@ -23,6 +23,19 @@ def test_first_replace_batch_deduplicates_and_replaces(empty_db: Database) -> No
         assert cur.fetchall() == [("001", "Updated"), ("002", "Second")]
 
 
+@pytest.mark.parametrize("split", [False, True])
+def test_last_row_wins_wherever_batches_split(empty_db: Database, split: bool) -> None:
+    columns = ["codigo", "descricao"]
+    rows = pl.DataFrame({"codigo": ["001"] * 40, "descricao": [f"Version {i}" for i in range(40)]})
+
+    for batch in rows.iter_slices(7 if split else 40):
+        empty_db.bulk_upsert(batch, "cnaes", columns)
+
+    with empty_db.connect().cursor() as cur:
+        cur.execute("SELECT codigo, descricao FROM cnaes")
+        assert cur.fetchall() == [("001", "Version 39")]
+
+
 def test_failed_first_batch_keeps_old_rows_and_retry_replaces(empty_db: Database) -> None:
     columns = ["codigo", "descricao"]
     empty_db.bulk_upsert(pl.DataFrame({"codigo": ["old"], "descricao": ["Old"]}), "cnaes", columns)

@@ -9,6 +9,7 @@ from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Iterator
 from datetime import date
 from functools import partial
+from itertools import chain
 from pathlib import Path
 from typing import Literal, TextIO
 
@@ -169,6 +170,23 @@ def convert_encoding(file_path: Path, file_type: str | None = None, *, trace: Tr
     return utf8_file
 
 
+def _coalesce(groups: Iterable[list[pl.DataFrame]], batch_size: int) -> Iterator[pl.DataFrame]:
+    """Join reader chunks until each batch has at least ``batch_size`` rows, except the last.
+
+    Polars sizes chunks from the file and thread count and ignores the requested batch size.
+    """
+    pending: list[pl.DataFrame] = []
+    rows = 0
+    for df in chain.from_iterable(groups):
+        pending.append(df)
+        rows += df.height
+        if rows >= batch_size:
+            yield pl.concat(pending, rechunk=True)
+            pending, rows = [], 0
+    if rows:
+        yield pl.concat(pending, rechunk=True)
+
+
 def process_file(
     file_path: Path,
     batch_size: int = 50000,
@@ -184,7 +202,7 @@ def process_file(
 
     Args:
         file_path: CSV file to process.
-        batch_size: Polars batch size for streaming reads.
+        batch_size: Minimum rows per batch, except the last one.
         ecf_years: Optional counter of input records by year before ECF grouping.
         as_of: Inclusive upper date bound for monthly records, except scheduled exclusions.
         changes: Accumulate monthly field changes and validation warnings by field.rule.
@@ -238,19 +256,16 @@ def process_file(
             return
 
         first = 2 if has_header else 1
-        while (batches := reader.next_batches(1)) is not None:
-            for df in batches:
-                if df.is_empty():
-                    continue
-                mark = partial(trace, first) if trace else None
-                df = transform(df, file_type, changes=changes, mark=mark)
-                if filing_keys:
-                    filing_keys(df, first)
-                df = validate(df, file_type, as_of=as_of, changes=changes, mark=mark)
-                if typed:
-                    df = apply_typed_casts(df, file_type, changes=changes, mark=mark)
-                first += len(df)
-                yield df, table_name, output_columns
+        for df in _coalesce(iter(partial(reader.next_batches, 1), None), batch_size):
+            mark = partial(trace, first) if trace else None
+            df = transform(df, file_type, changes=changes, mark=mark)
+            if filing_keys:
+                filing_keys(df, first)
+            df = validate(df, file_type, as_of=as_of, changes=changes, mark=mark)
+            if typed:
+                df = apply_typed_casts(df, file_type, changes=changes, mark=mark)
+            first += len(df)
+            yield df, table_name, output_columns
     finally:
         if not has_header:
             utf8_file.unlink(missing_ok=True)
