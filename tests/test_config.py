@@ -16,7 +16,7 @@ class TestFromEnv:
             cfg = Config.from_env()
 
         assert cfg.database_url == ""
-        assert cfg.batch_size == 500000
+        assert cfg.batch_size == 100000
         assert cfg.temp_dir == "./temp"
         assert cfg.download_workers == 4
         assert cfg.process_workers == 1

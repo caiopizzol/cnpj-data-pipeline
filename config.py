@@ -65,7 +65,7 @@ class Config:
     """Pipeline configuration with sensible defaults."""
 
     database_url: str
-    batch_size: int = 500000
+    batch_size: int = 100000
     temp_dir: str = "./temp"
     download_workers: int = 4
     process_workers: int = 1
@@ -122,7 +122,7 @@ class Config:
         load_dotenv()
         return cls(
             database_url=os.getenv("DATABASE_URL", ""),
-            batch_size=int(os.getenv("BATCH_SIZE", "500000")),
+            batch_size=int(os.getenv("BATCH_SIZE", "100000")),
             temp_dir=os.getenv("TEMP_DIR", "./temp"),
             download_workers=int(os.getenv("DOWNLOAD_WORKERS", "4")),
             process_workers=int(os.getenv("PROCESS_WORKERS", "1")),

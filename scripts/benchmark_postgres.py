@@ -23,6 +23,7 @@ import psycopg2
 from psycopg2 import sql
 from psycopg2.extensions import make_dsn
 
+from config import Config
 from database import Database
 from file_types import get_file_type
 from parquet_writer import read_pipeline_version
@@ -179,7 +180,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--batch-size", type=int, default=500_000)
+    parser.add_argument("--batch-size", type=int, default=Config.batch_size)
     parser.add_argument("--strategy", choices=("upsert", "replace"), default="upsert")
     args = parser.parse_args(namespace=Arguments())
     result = measure(

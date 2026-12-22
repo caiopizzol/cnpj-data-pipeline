@@ -320,7 +320,7 @@ class Database:
     def _upsert_from_temp(
         self, cur: cursor, temp_table: str, target_table: str, columns: list[str], primary_keys: list[str]
     ):
-        """Upsert from temp to target table."""
+        """Upsert from temp to target table, keeping the last row of a repeated key as later batches do."""
         columns_str = ", ".join([f'"{col}"' for col in columns])
         pk_str = ", ".join([f'"{pk}"' for pk in primary_keys])
 
@@ -331,7 +331,7 @@ class Database:
 
         sql = f"""
             INSERT INTO {target_table} ({columns_str})
-            SELECT DISTINCT ON ({pk_str}) {columns_str} FROM {temp_table} ORDER BY {pk_str}
+            SELECT DISTINCT ON ({pk_str}) {columns_str} FROM {temp_table} ORDER BY {pk_str}, ctid DESC
             ON CONFLICT ({pk_str}) {"DO UPDATE SET " + update_clause if update_clause else "DO NOTHING"}
         """
         cur.execute(sql)
