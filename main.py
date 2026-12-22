@@ -21,7 +21,7 @@ import shlex
 import subprocess
 import sys
 from collections import Counter
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from contextlib import ExitStack, closing, contextmanager, nullcontext
 from dataclasses import dataclass
@@ -557,8 +557,10 @@ class Replacement:
         self.publish_if_complete()
 
     def publish_if_complete(self) -> None:
+        """Reconnect first. While workers stage on their own connections, this one can sit idle for hours."""
         if not self.missing:
             logger.info(f"Publishing {self.table}; readers wait until it finishes")
+            self.db.disconnect()
             self.db.publish_stage(self.table, self.directory, self.columns, self.archives, self.obsolete)
 
 
@@ -588,7 +590,10 @@ def plan_replacements(
     archives: dict[str, list[str]] = {}
     for name in files:
         if (kind := get_zip_file_type(name)) and kind not in completed:
-            archives.setdefault(kind, []).append(name)
+            names = archives.setdefault(kind, [])
+            if name in names:
+                raise ValueError(f"Duplicate archive in listing: {name}")
+            names.append(name)
     replacements = [Replacement(db, directory, kind, names, obsolete.get(kind, [])) for kind, names in archives.items()]
     for replacement in replacements:
         replacement.prepare(discard=force)
@@ -605,7 +610,7 @@ def run_postgres(
     config: PostgresOutput,
     tracking_directory: str | None = None,
     monthly: InputRun | None = None,
-    replacements: Iterable[Replacement] = (),
+    replacements: Sequence[Replacement] = (),
 ) -> None:
     state_directory = directory if tracking_directory is None else tracking_directory
     targets = {name: replacement for replacement in replacements for name in replacement.archives}
