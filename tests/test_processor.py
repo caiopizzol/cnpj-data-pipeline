@@ -740,13 +740,14 @@ class TestProcessFile:
     def test_preserves_rows_with_small_requested_batch_size(self, tmp_path: Path) -> None:
         """Batches reach the requested size, keep source order, and leave only the last one short."""
         cnae_file = tmp_path / "CNAECSV.csv"
-        rows = [f"{i:07d};Descrição {i}" for i in range(150)]
+        rows = [f"{i:07d};Descrição {i}" for i in range(5000)]
         cnae_file.write_text("\n".join(rows), encoding="ISO-8859-1")
 
         frames = [df for df, _, _ in process_file(cnae_file, batch_size=50)]
 
+        assert len(frames) > 1
         assert all(len(df) >= 50 for df in frames[:-1])
-        assert pl.concat(frames)["codigo"].to_list() == [f"{i:07d}" for i in range(150)]
+        assert pl.concat(frames)["codigo"].to_list() == [f"{i:07d}" for i in range(5000)]
 
     def test_batch_size_is_not_decided_by_reader_chunks(self, tmp_path: Path) -> None:
         """Polars splits this file by thread count; the configured size must decide the batches."""
