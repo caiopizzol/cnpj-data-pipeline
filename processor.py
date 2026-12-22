@@ -202,7 +202,7 @@ def process_file(
 
     Args:
         file_path: CSV file to process.
-        batch_size: Minimum rows per batch, except the last one.
+        batch_size: Target rows per batch. Batches can run over it, and the last one can be short.
         ecf_years: Optional counter of input records by year before ECF grouping.
         as_of: Inclusive upper date bound for monthly records, except scheduled exclusions.
         changes: Accumulate monthly field changes and validation warnings by field.rule.
