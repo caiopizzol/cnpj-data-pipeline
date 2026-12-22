@@ -139,7 +139,7 @@ def test_return_to_previous_month_replays_replaced_shards(
     monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--month", "2024-01", "--force"])
     with (
         patch("main.Downloader.get_available_directories", return_value=["2024-01", "2024-02"]),
-        patch("main.Downloader.get_directory_files", return_value=["Empresas0.zip"]),
+        patch("main.Downloader.get_directory_files", return_value=["Empresas0.zip", "Empresas1.zip"]),
         patch("main.Downloader._download_and_extract", side_effect=OSError("offline")),
         pytest.raises(SystemExit) as error,
     ):
@@ -239,3 +239,30 @@ def test_duplicate_listing_fails_before_downloading(
     ):
         main(cfg)
     download.assert_not_called()
+
+
+def test_forced_replace_rejects_a_listing_that_lost_loaded_archives(
+    source_server: tuple[str, Event, list[str]],
+    empty_db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    url, _, downloads = source_server
+    monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--month", "2024-01", "--force"])
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    empty_db.mark_processed("2024-01", "Empresas0.zip")
+    empty_db.mark_processed("2024-01", "Socios0.zip")
+    cfg = Config(
+        database_url=empty_db.database_url,
+        base_url=url,
+        share_token="test",
+        temp_dir=str(tmp_path),
+        loading_strategy="replace",
+    )
+    with pytest.raises(SystemExit):
+        main(cfg)
+    assert "missing archives already loaded for 2024-01: Empresas0.zip." in caplog.text
+    assert downloads == []
+    assert empty_db.get_processed_files("2024-01") == {"Empresas0.zip", "Socios0.zip"}

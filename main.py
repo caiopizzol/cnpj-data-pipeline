@@ -579,13 +579,21 @@ def plan_replacements(
 
     completed: dict[str, list[str]] = {}
     conflicting: list[str] = []
-    for name in db.get_processed_files(directory):
+    loaded = db.get_processed_files(directory)
+    for name in loaded:
         if kind := get_zip_file_type(name):
             if kind in obsolete:
                 obsolete[kind].append(name)
                 conflicting.append(name)
             elif not force:
                 completed.setdefault(kind, []).append(name)
+
+    listed = {get_zip_file_type(name) for name in files}
+    if missing := sorted(name for name in loaded - set(files) if get_zip_file_type(name) in listed - completed.keys()):
+        raise ValueError(
+            f"Incomplete listing, missing archives already loaded for {directory}: {', '.join(missing)}. "
+            "Retry when the listing is complete. If the source removed them, delete their processed_files rows."
+        )
 
     archives: dict[str, list[str]] = {}
     for name in files:
