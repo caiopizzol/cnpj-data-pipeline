@@ -130,6 +130,27 @@ def test_another_month_or_a_forced_run_discards_the_stage(empty_db: Database, mo
     assert rows(empty_db, "SELECT count(*) FROM stage_cnaes") == [(0,)]
 
 
+def test_a_stage_emptied_by_a_server_crash_is_loaded_again(empty_db: Database) -> None:
+    empty_db.prepare_stage("cnaes", MONTH, discard=False)
+    stage(empty_db, "Cnaes.zip", activity("001"))
+    execute(empty_db, "TRUNCATE stage_cnaes")
+
+    assert empty_db.prepare_stage("cnaes", MONTH, discard=False) == set()
+    with pytest.raises(RuntimeError, match="Incomplete stage for cnaes, missing: 2024-01/Cnaes.zip"):
+        empty_db.publish_stage("cnaes", MONTH, COLUMNS, ["Cnaes.zip"], [])
+
+
+def test_publish_ignores_staged_archives_that_left_the_listing(empty_db: Database) -> None:
+    empty_db.prepare_stage("cnaes", MONTH, discard=False)
+    stage(empty_db, "A.zip", activity("001"))
+    stage(empty_db, "B.zip", activity("002"))
+
+    empty_db.publish_stage("cnaes", MONTH, COLUMNS, ["A.zip"], [])
+
+    assert rows(empty_db, "SELECT codigo FROM cnaes") == [("001",)]
+    assert empty_db.get_processed_files(MONTH) == {"A.zip"}
+
+
 def test_foreign_keys_block_a_replacement_before_staging(empty_db: Database) -> None:
     execute(empty_db, "INSERT INTO cnaes (codigo) VALUES ('001')")
     execute(empty_db, "CREATE TABLE favoritos (cnae TEXT REFERENCES cnaes (codigo))")
@@ -169,6 +190,82 @@ def test_loader_that_does_not_own_the_table_keeps_indexes_live(empty_db: Databas
         execute(empty_db, "RESET ROLE")
         execute(empty_db, "DROP OWNED BY cnpj_loader_test")
         execute(empty_db, "DROP ROLE cnpj_loader_test")
+
+
+def replace_activities(db: Database) -> None:
+    db.prepare_stage("cnaes", MONTH, discard=False)
+    stage(db, "Cnaes.zip", activity("001"))
+    db.publish_stage("cnaes", MONTH, COLUMNS, ["Cnaes.zip"], [])
+    assert rows(db, "SELECT codigo, descricao FROM cnaes") == [("001", "New")]
+
+
+def test_publish_keeps_partition_indexes(empty_db: Database) -> None:
+    execute(empty_db, "ALTER TABLE cnaes RENAME TO modelo")
+    execute(empty_db, "CREATE TABLE cnaes (LIKE modelo INCLUDING ALL) PARTITION BY HASH (codigo)")
+    execute(empty_db, "CREATE TABLE cnaes_0 PARTITION OF cnaes FOR VALUES WITH (MODULUS 1, REMAINDER 0)")
+    execute(empty_db, "CREATE INDEX busca ON cnaes (descricao)")
+    query = (
+        "SELECT indexrelid::regclass::text, indisvalid FROM pg_index WHERE indrelid = 'cnaes_0'::regclass ORDER BY 1"
+    )
+    indexes = rows(empty_db, query)
+    assert indexes == [("cnaes_0_descricao_idx", True), ("cnaes_0_pkey", True)]
+
+    replace_activities(empty_db)
+
+    assert rows(empty_db, query) == indexes
+
+
+def test_publish_into_an_attached_partition(empty_db: Database) -> None:
+    execute(empty_db, "CREATE TABLE historico (LIKE cnaes INCLUDING DEFAULTS) PARTITION BY LIST (codigo)")
+    execute(empty_db, "CREATE INDEX busca ON historico (descricao)")
+    execute(empty_db, "ALTER TABLE historico ATTACH PARTITION cnaes DEFAULT")
+
+    replace_activities(empty_db)
+
+    assert rows(empty_db, "SELECT codigo FROM historico") == [("001",)]
+
+
+def test_publish_checks_deferred_constraints_before_rebuilding_indexes(empty_db: Database) -> None:
+    execute(empty_db, "CREATE TABLE nomes (nome TEXT PRIMARY KEY)")
+    execute(empty_db, "INSERT INTO nomes VALUES ('New')")
+    execute(empty_db, "CREATE INDEX busca ON cnaes (descricao)")
+    execute(
+        empty_db,
+        "ALTER TABLE cnaes ADD FOREIGN KEY (descricao) REFERENCES nomes DEFERRABLE INITIALLY DEFERRED",
+    )
+    indexes = index_definitions(empty_db)
+
+    replace_activities(empty_db)
+
+    assert index_definitions(empty_db) == indexes
+
+
+def test_missing_primary_key_blocks_a_replacement_before_staging(empty_db: Database) -> None:
+    execute(empty_db, "ALTER TABLE cnaes DROP CONSTRAINT cnaes_pkey")
+    with pytest.raises(RuntimeError, match="Cannot replace cnaes: it has no primary key"):
+        empty_db.prepare_stage("cnaes", MONTH, discard=False)
+
+
+def test_owner_that_cannot_create_in_the_table_schema_keeps_indexes_live(empty_db: Database) -> None:
+    execute(empty_db, "CREATE INDEX busca ON cnaes (descricao)")
+    execute(empty_db, "DROP ROLE IF EXISTS cnpj_owner_test")
+    execute(empty_db, "CREATE ROLE cnpj_owner_test")
+    try:
+        execute(empty_db, "CREATE SCHEMA trabalho AUTHORIZATION cnpj_owner_test")
+        execute(empty_db, "ALTER TABLE cnaes OWNER TO cnpj_owner_test")
+        execute(empty_db, "GRANT SELECT, INSERT, DELETE ON processed_files TO cnpj_owner_test")
+        before = rows(empty_db, "SELECT 'busca'::regclass::oid")
+        execute(empty_db, "SET search_path = trabalho, public")
+        execute(empty_db, "SET ROLE cnpj_owner_test")
+
+        replace_activities(empty_db)
+
+        assert rows(empty_db, "SELECT 'busca'::regclass::oid") == before
+    finally:
+        empty_db.connect().rollback()
+        execute(empty_db, "RESET ROLE")
+        execute(empty_db, "DROP OWNED BY cnpj_owner_test CASCADE")
+        execute(empty_db, "DROP ROLE cnpj_owner_test")
 
 
 def test_preparing_does_not_wait_for_readers(empty_db: Database) -> None:

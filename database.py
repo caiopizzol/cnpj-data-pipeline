@@ -256,6 +256,8 @@ class Database:
         cur.execute("SELECT has_table_privilege(%s, 'TRUNCATE')", (table,))
         if cur.fetchone() != (True,):
             raise RuntimeError(f"Cannot replace {table}: the database role needs the TRUNCATE privilege")
+        if not self._get_primary_keys(cur, table):
+            raise RuntimeError(f"Cannot replace {table}: it has no primary key")
 
     def _staged_archives(self, cur: cursor, table: str) -> set[str]:
         cur.execute(f"SELECT DISTINCT {_ARCHIVE} FROM {_stage(table)}")
@@ -287,6 +289,8 @@ class Database:
 
         The table keeps its identity, so views, grants and constraints survive. Readers wait during
         the transaction and then see the complete month. The last record of a repeated key wins.
+        As after any TRUNCATE, a snapshot taken before the commit sees an empty table.
+        Deferred constraints are checked before the indexes because CREATE INDEX rejects pending checks.
         """
         sources = [f"{directory}/{archive}" for archive in archives]
         names = ", ".join(f'"{column}"' for column in columns)
@@ -301,6 +305,7 @@ class Database:
                 f"WHERE {_ARCHIVE} = ANY(%s) ORDER BY {keys}, {_ARCHIVE} DESC, {_RECORD} DESC",
                 (sources,),
             )
+            cur.execute("SET CONSTRAINTS ALL IMMEDIATE")
             for definition in indexes:
                 cur.execute(definition)
             cur.execute(f"DROP TABLE {_stage(table)}")
@@ -314,7 +319,10 @@ class Database:
             )
 
     def _drop_rebuildable_indexes(self, cur: cursor, table: str) -> list[str]:
-        """Drop plain indexes and return their definitions. Roles that do not own the table keep them live."""
+        """Drop plain indexes and return their definitions.
+
+        Partitioned indexes and those that this role could not create again stay live.
+        """
         cur.execute(
             """
             SELECT i.indexrelid::regclass::text, pg_get_indexdef(i.indexrelid)
@@ -322,6 +330,7 @@ class Database:
             JOIN pg_class c ON c.oid = i.indexrelid
             JOIN pg_class t ON t.oid = i.indrelid
             WHERE i.indrelid = %s::regclass AND pg_has_role(t.relowner, 'USAGE')
+            AND has_schema_privilege(c.relnamespace, 'CREATE') AND c.relkind = 'i' AND NOT c.relispartition
             AND i.indisvalid AND NOT i.indisunique AND NOT i.indisclustered AND c.reltablespace = 0
             AND obj_description(c.oid, 'pg_class') IS NULL
             AND NOT EXISTS (SELECT FROM pg_constraint WHERE conindid = i.indexrelid)
