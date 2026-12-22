@@ -30,7 +30,7 @@ esac
         timeout=10,
     )
     assert result.returncode != 0
-    assert cleanup.read_text().strip() == "rm -f test-container"
+    assert cleanup.read_text().strip() == "rm -fv test-container"
 
 
 def test_missing_postgres_fails_instead_of_skipping_ingestion(tmp_path: Path) -> None:
