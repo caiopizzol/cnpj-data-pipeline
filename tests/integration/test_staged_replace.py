@@ -151,6 +151,31 @@ def test_publish_ignores_staged_archives_that_left_the_listing(empty_db: Databas
     assert empty_db.get_processed_files(MONTH) == {"A.zip"}
 
 
+def test_overlapping_run_for_another_month_cannot_be_published(empty_db: Database) -> None:
+    execute(empty_db, "INSERT INTO cnaes (codigo) VALUES ('old')")
+    other = Database(empty_db.database_url)
+    try:
+        empty_db.prepare_stage("cnaes", MONTH, discard=False)
+        stage(empty_db, "Cnaes.zip", activity("001"))
+        other.prepare_stage("cnaes", "2024-02", discard=False)
+        stage(other, "Cnaes.zip", activity("002"), "2024-02")
+
+        with pytest.raises(RuntimeError, match="Incomplete stage for cnaes, missing: 2024-01/Cnaes.zip"):
+            empty_db.publish_stage("cnaes", MONTH, COLUMNS, ["Cnaes.zip"], [])
+        assert rows(empty_db, "SELECT codigo FROM cnaes") == [("old",)]
+    finally:
+        other.disconnect()
+
+
+def test_publish_keeps_index_statistics_targets(empty_db: Database) -> None:
+    execute(empty_db, "CREATE INDEX busca ON cnaes (lower(descricao))")
+    execute(empty_db, "ALTER INDEX busca ALTER COLUMN 1 SET STATISTICS 500")
+    empty_db.prepare_stage("cnaes", MONTH, discard=False)
+    stage(empty_db, "Cnaes.zip", activity("001"))
+    empty_db.publish_stage("cnaes", MONTH, COLUMNS, ["Cnaes.zip"], [])
+    assert rows(empty_db, "SELECT attstattarget::int FROM pg_attribute WHERE attrelid = 'busca'::regclass") == [(500,)]
+
+
 def test_foreign_keys_block_a_replacement_before_staging(empty_db: Database) -> None:
     execute(empty_db, "INSERT INTO cnaes (codigo) VALUES ('001')")
     execute(empty_db, "CREATE TABLE favoritos (cnae TEXT REFERENCES cnaes (codigo))")

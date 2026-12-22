@@ -289,7 +289,8 @@ class Database:
 
         The table keeps its identity, so views, grants and constraints survive. Readers wait during
         the transaction and then see the complete month. The last record of a repeated key wins.
-        As after any TRUNCATE, a snapshot taken before the commit sees an empty table.
+        As after any TRUNCATE, a snapshot taken before the commit sees an empty table. Prepared statements
+        and STABLE functions take theirs before they wait.
         Deferred constraints are checked before the indexes because CREATE INDEX rejects pending checks.
         """
         sources = [f"{directory}/{archive}" for archive in archives]
@@ -321,7 +322,8 @@ class Database:
     def _drop_rebuildable_indexes(self, cur: cursor, table: str) -> list[str]:
         """Drop plain indexes and return their definitions.
 
-        Partitioned indexes and those that this role could not create again stay live.
+        Partitioned indexes, those with settings that a definition omits, and those that this role
+        could not create again stay live.
         """
         cur.execute(
             """
@@ -334,6 +336,7 @@ class Database:
             AND i.indisvalid AND NOT i.indisunique AND NOT i.indisclustered AND c.reltablespace = 0
             AND obj_description(c.oid, 'pg_class') IS NULL
             AND NOT EXISTS (SELECT FROM pg_constraint WHERE conindid = i.indexrelid)
+            AND NOT EXISTS (SELECT FROM pg_attribute WHERE attrelid = i.indexrelid AND attstattarget >= 0)
             ORDER BY 1
             """,
             (table,),
@@ -341,10 +344,8 @@ class Database:
         indexes: list[tuple[object, ...]] = cur.fetchall()
         definitions: list[str] = []
         for name, definition in indexes:
-            if not isinstance(definition, str):
-                raise ValueError("Expected an index definition")
             cur.execute(f"DROP INDEX {name}")
-            definitions.append(definition)
+            definitions.append(str(definition))
         return definitions
 
     def bulk_upsert(self, df: pl.DataFrame, table_name: str, columns: list[str]):
