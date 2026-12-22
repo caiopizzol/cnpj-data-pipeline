@@ -233,7 +233,7 @@ def main() -> None:
     run_parser = commands.add_parser("run", help="Measure one fixed CSV sample in a fresh process")
     run_parser.add_argument("source", type=Path)
     run_parser.add_argument("output", type=Path)
-    run_parser.add_argument("--batch-size", type=int, default=500_000)
+    run_parser.add_argument("--batch-size", type=int, default=Config.batch_size)
     run_parser.add_argument("--typed", action="store_true")
     args = parser.parse_args(namespace=Arguments())
     if args.command == "prepare":
