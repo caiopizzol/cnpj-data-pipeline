@@ -132,14 +132,14 @@ def measure(source: Path, output: Path, batch_size: int, strategy: str, admin_ur
                 writing += perf_counter() - stage
                 rows += batch.height
                 batch_count += 1
-        if strategy == "replace":
+            if rows != expected_rows:
+                raise ValueError(f"Source has {expected_rows} rows, processed {rows}")
             stage = perf_counter()
+        if strategy == "replace":
             db.publish_stage(table, "benchmark", columns, [source.name], [])
-            writing += perf_counter() - stage
+        writing += perf_counter() - stage
         elapsed = perf_counter() - started
         usage = resource.getrusage(resource.RUSAGE_SELF)
-        if rows != expected_rows:
-            raise ValueError(f"Source has {expected_rows} rows, processed {rows}")
         if sha256(source) != input_hash:
             raise ValueError("Source changed during measurement")
         stored_rows = verify(db, source, table, columns, batch_size)
