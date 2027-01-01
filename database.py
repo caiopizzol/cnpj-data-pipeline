@@ -184,16 +184,58 @@ class Database:
             logger.error(f"Failed to get processed files: {e}")
             raise
 
-    def mark_processed(self, directory: str, filename: str):
+    def monthly_versions(self, directory: str) -> dict[str, str] | None:
+        """Upgrade only the progress table. Restricted loaders can keep using the legacy schema."""
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid = c.oid "
+                "AND attname = 'source_version' AND NOT attisdropped), pg_has_role(c.relowner, 'USAGE') "
+                "FROM pg_class c WHERE c.oid = 'processed_files'::regclass"
+            )
+            match cur.fetchone():
+                case (True, bool()):
+                    pass
+                case (False, True):
+                    cur.execute("ALTER TABLE processed_files ADD COLUMN IF NOT EXISTS source_version TEXT")
+                case (False, False):
+                    logger.warning(
+                        "Archive corrections cannot be detected. Ask the table owner to run "
+                        "ALTER TABLE processed_files ADD COLUMN IF NOT EXISTS source_version TEXT"
+                    )
+                    return None
+                case _:
+                    raise RuntimeError("Could not inspect processed_files")
+            cur.execute(
+                "SELECT filename, source_version FROM processed_files WHERE directory = %s",
+                (directory,),
+            )
+            versions: dict[str, str] = {}
+            for row in cur.fetchall():
+                match row:
+                    case (str() as name, str() as version):
+                        versions[name] = version
+                    case (str() as name, None):
+                        logger.warning("No recorded version for %s. Use --force to refresh legacy files.", name)
+                    case _:
+                        raise ValueError("Invalid archive version")
+            return versions
+
+    def mark_processed(self, directory: str, filename: str, version: str | None = None):
         """Mark a file as processed."""
         conn = self.connect()
         with conn.cursor() as cur:
-            cur.execute(
-                """INSERT INTO processed_files (directory, filename)
-                   VALUES (%s, %s)
-                   ON CONFLICT (directory, filename) DO NOTHING""",
-                (directory, filename),
-            )
+            if version is None:
+                cur.execute(
+                    """INSERT INTO processed_files (directory, filename)
+                       VALUES (%s, %s)
+                       ON CONFLICT (directory, filename) DO NOTHING""",
+                    (directory, filename),
+                )
+            else:
+                cur.execute(
+                    "INSERT INTO processed_files (directory, filename, source_version) VALUES (%s, %s, %s)",
+                    (directory, filename, version),
+                )
             conn.commit()
 
     def clear_processed_files(self, directory: str, *, keep: list[str] | None = None):
@@ -283,7 +325,15 @@ class Database:
             yield stage
 
     def publish_stage(
-        self, table: str, directory: str, columns: list[str], archives: list[str], obsolete: list[str]
+        self,
+        table: str,
+        directory: str,
+        columns: list[str],
+        archives: list[str],
+        obsolete: list[str],
+        *,
+        stage_directory: str | None = None,
+        versions: dict[str, str] | None = None,
     ) -> None:
         """Replace the table contents and completion records in one transaction.
 
@@ -293,7 +343,7 @@ class Database:
         and STABLE functions take theirs before they wait.
         Deferred constraints are checked before the indexes because CREATE INDEX rejects pending checks.
         """
-        sources = [f"{directory}/{archive}" for archive in archives]
+        sources = [f"{stage_directory or directory}/{archive}" for archive in archives]
         names = ", ".join(f'"{column}"' for column in columns)
         with self.connect() as conn, conn.cursor() as cur:
             keys = ", ".join(f'"{key}"' for key in self._get_primary_keys(cur, table))
@@ -314,10 +364,16 @@ class Database:
                 "DELETE FROM processed_files WHERE directory ~ '^[0-9]{4}-[0-9]{2}$' AND filename = ANY(%s)",
                 (archives + obsolete,),
             )
-            cur.executemany(
-                "INSERT INTO processed_files (directory, filename) VALUES (%s, %s)",
-                [(directory, archive) for archive in archives],
-            )
+            if versions is None:
+                cur.executemany(
+                    "INSERT INTO processed_files (directory, filename) VALUES (%s, %s)",
+                    [(directory, archive) for archive in archives],
+                )
+            else:
+                cur.executemany(
+                    "INSERT INTO processed_files (directory, filename, source_version) VALUES (%s, %s, %s)",
+                    [(directory, archive, versions[archive]) for archive in archives],
+                )
 
     def _drop_rebuildable_indexes(self, cur: cursor, table: str) -> list[str]:
         """Drop plain indexes and return their definitions.

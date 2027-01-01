@@ -148,6 +148,7 @@ CREATE TABLE IF NOT EXISTS processed_files (
     directory VARCHAR(50) NOT NULL,
     filename VARCHAR(255) NOT NULL,
     processed_at TIMESTAMP DEFAULT NOW(),
+    source_version TEXT,
     PRIMARY KEY (directory, filename)
 );
 

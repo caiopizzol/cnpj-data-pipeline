@@ -164,6 +164,7 @@ class InputRun:
         if month:
             first = date.fromisoformat(month + "-01")
             self.cutoff = first.replace(day=calendar.monthrange(first.year, first.month)[1])
+        self.versions: dict[str, str] = {}
         self.sources = sources
         self.keys = keys
         self.members: dict[str, dict[str, object]] = {}
@@ -302,7 +303,10 @@ def load_postgres_archive(
         for path in archive.paths:
             load_postgres_csv(path, load, cfg, archive.filename, monthly or InputRun(directory, None), progress)
     if stage_table is None:
-        db.mark_processed(directory, archive.filename)
+        if monthly and archive.filename in monthly.versions:
+            db.mark_processed(directory, archive.filename, monthly.versions[archive.filename])
+        else:
+            db.mark_processed(directory, archive.filename)
     if not cfg.keep_files:
         for path in archive.paths:
             path.unlink(missing_ok=True)
@@ -554,17 +558,32 @@ def run_ecf_postgres(
 class Replacement:
     """Stage every pending archive of a table, then publish them together."""
 
-    def __init__(self, db: "Database", directory: str, kind: str, archives: list[str], obsolete: list[str]) -> None:
+    def __init__(
+        self,
+        db: "Database",
+        directory: str,
+        kind: str,
+        archives: list[str],
+        obsolete: list[str],
+        versions: dict[str, str],
+        track_versions: bool,
+    ) -> None:
         self.db = db
         self.directory = directory
         self.table = FILE_MAPPINGS[kind]
         self.columns = OUTPUT_COLUMNS[kind]
         self.archives = archives
         self.obsolete = obsolete
+        self.versions = versions if track_versions else None
+        self.stage_directory = directory
+        if versions and any(versions[name] for name in archives):
+            inventory = sorted((name, versions[name]) for name in archives)
+            payload = json.dumps([directory, inventory], separators=(",", ":")).encode()
+            self.stage_directory = hashlib.sha256(payload).hexdigest()[:20]
         self.missing: set[str] = set()
 
     def prepare(self, *, discard: bool) -> None:
-        self.missing = set(self.archives) - self.db.prepare_stage(self.table, self.directory, discard=discard)
+        self.missing = set(self.archives) - self.db.prepare_stage(self.table, self.stage_directory, discard=discard)
 
     def staged(self, archive: str) -> None:
         self.missing.discard(archive)
@@ -575,7 +594,15 @@ class Replacement:
         if not self.missing:
             logger.info(f"Publishing {self.table}; readers wait until it finishes")
             self.db.disconnect()
-            self.db.publish_stage(self.table, self.directory, self.columns, self.archives, self.obsolete)
+            self.db.publish_stage(
+                self.table,
+                self.directory,
+                self.columns,
+                self.archives,
+                self.obsolete,
+                stage_directory=self.stage_directory,
+                versions=self.versions,
+            )
 
 
 def validate_monthly_listing(
@@ -610,41 +637,40 @@ def validate_monthly_listing(
 
 
 def plan_replacements(
-    db: "Database", directory: str, files: list[str], previous: set[str], loaded: set[str], *, force: bool
+    db: "Database",
+    directory: str,
+    files: list[str],
+    previous: set[str],
+    loaded: set[str],
+    changed: set[str],
+    versions: dict[str, str],
+    *,
+    track_versions: bool,
+    force: bool,
 ) -> tuple[set[str], list[Replacement]]:
-    """Return completed files and the tables to replace.
-
-    A table that this month already replaced is not staged again; new archives are upserted. One with markers from
-    several months cannot be resumed safely, so all of its archives are loaded again.
-    """
-    obsolete: dict[str, list[str]] = {}
-    for name in previous:
-        if kind := get_zip_file_type(name):
-            obsolete.setdefault(kind, []).append(name)
-
-    completed: dict[str, list[str]] = {}
-    conflicting: list[str] = []
-    for name in loaded:
-        if kind := get_zip_file_type(name):
-            if kind in obsolete:
-                obsolete[kind].append(name)
-                conflicting.append(name)
-            elif not force:
-                completed.setdefault(kind, []).append(name)
-
+    """A changed source or mixed-month history requires publishing the whole table together."""
     archives: dict[str, list[str]] = {}
     for name in files:
-        if (kind := get_zip_file_type(name)) and kind not in completed:
-            names = archives.setdefault(kind, [])
-            if name in names:
-                raise ValueError(f"Duplicate archive in listing: {name}")
-            names.append(name)
-    replacements = [Replacement(db, directory, kind, names, obsolete.get(kind, [])) for kind, names in archives.items()]
+        if kind := get_zip_file_type(name):
+            archives.setdefault(kind, []).append(name)
+
+    completed: set[str] = set()
+    replacements: list[Replacement] = []
+    conflicting: list[str] = []
+    for kind, names in archives.items():
+        prior = [name for name in previous if get_zip_file_type(name) == kind]
+        current = {name for name in loaded if get_zip_file_type(name) == kind}
+        if not force and not prior and current == set(names) and not current.intersection(changed):
+            completed.update(current)
+            continue
+        if prior:
+            conflicting.extend(current)
+        replacements.append(Replacement(db, directory, kind, names, prior + list(current), versions, track_versions))
     for replacement in replacements:
         replacement.prepare(discard=force)
     if force:
         db.clear_processed_files(directory, keep=conflicting)
-    return {name for names in completed.values() for name in names}, replacements
+    return completed, replacements
 
 
 def upsert_prefix(files: list[str], loaded: set[str]) -> set[str]:
@@ -706,7 +732,7 @@ def run_postgres(
                         directory,
                         downloader,
                         config,
-                        tracking_directory=state_directory,
+                        tracking_directory=targets[name].stage_directory if name in targets else state_directory,
                         monthly=monthly,
                         stage_table=targets[name].table if name in targets else None,
                         earlier_writes=tuple(writes.get(kind, ())) if kind else (),
@@ -728,7 +754,7 @@ def run_postgres(
                     try:
                         load_postgres_archive(
                             SourceArchive.from_paths(zip_filename, paths),
-                            state_directory,
+                            targets[zip_filename].stage_directory if zip_filename in targets else state_directory,
                             db,
                             config,
                             lambda rows: pbar.set_postfix_str(f"{zip_filename[:20]} {rows:,} rows"),
@@ -847,7 +873,7 @@ def main(cfg: Config | None = None) -> None:
         downloader = (
             Downloader(config, share_token=config.ecf_share_token, force_download=is_force)
             if is_ecf
-            else Downloader(config)
+            else Downloader(config, force_download=is_force and config.output_format == "postgres")
         )
         try:
             output = config.destination()
@@ -965,17 +991,32 @@ def main(cfg: Config | None = None) -> None:
             if db and isinstance(output, PostgresOutput) and not is_ecf:
                 if is_force:
                     logger.info(f"Force mode: reprocessing files for {tracking_directory}")
+                recorded = db.monthly_versions(tracking_directory)
+                listed = dict(downloader.listed_versions(remote_directory))
+                versions = {name: listed.get(name, "") for name in all_files}
+                changed = {
+                    name for name, token in (recorded or {}).items() if name in versions and versions[name] != token
+                }
+                if recorded is not None:
+                    inputs.versions = versions
                 if output.loading_strategy == "replace":
-                    completed, replacements = plan_replacements(
-                        db, tracking_directory, all_files, previous, loaded, force=is_force
+                    processed, replacements = plan_replacements(
+                        db,
+                        tracking_directory,
+                        all_files,
+                        previous,
+                        loaded,
+                        changed,
+                        versions,
+                        track_versions=recorded is not None,
+                        force=is_force,
                     )
                 else:
-                    completed = set[str]() if is_force else loaded
+                    processed = set[str]() if is_force else upsert_prefix(all_files, loaded - changed)
                     if is_force:
                         db.clear_processed_files(tracking_directory)
-                processed = upsert_prefix(all_files, completed)
-                if replay := completed - processed:
-                    db.clear_processed_files(tracking_directory, keep=sorted(loaded - replay))
+                    elif processed != loaded:
+                        db.clear_processed_files(tracking_directory, keep=sorted(processed))
                 pending_files = [f for f in all_files if f not in processed]
             else:
                 pending_files = list(all_files)
