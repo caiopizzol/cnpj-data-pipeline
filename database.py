@@ -303,7 +303,7 @@ class Database:
             indexes = self._drop_rebuildable_indexes(cur, table)
             cur.execute(
                 f"INSERT INTO {table} ({names}) SELECT DISTINCT ON ({keys}) {names} FROM {_stage(table)} "
-                f"WHERE {_ARCHIVE} = ANY(%s) ORDER BY {keys}, {_ARCHIVE} DESC, {_RECORD} DESC",
+                f'WHERE {_ARCHIVE} = ANY(%s) ORDER BY {keys}, {_ARCHIVE} COLLATE "C" DESC, {_RECORD} DESC',
                 (sources,),
             )
             cur.execute("SET CONSTRAINTS ALL IMMEDIATE")

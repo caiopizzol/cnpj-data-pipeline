@@ -222,6 +222,7 @@ def pg_worker(
     tracking_directory: str | None = None,
     monthly: InputRun | None = None,
     stage_table: str | None = None,
+    predecessor: Future[None] | None = None,
 ) -> None:
     """Worker: download, process, and load one file to PostgreSQL."""
     from database import Database
@@ -230,6 +231,8 @@ def pg_worker(
     db = Database(cfg.database_url, retry_attempts=cfg.retry_attempts)
     try:
         paths = downloader.download_file(directory, zip_filename)
+        if predecessor is not None:
+            predecessor.result()
         load_postgres_archive(
             SourceArchive.from_paths(zip_filename, paths),
             state_directory,
@@ -640,6 +643,19 @@ def plan_replacements(
     return {name for names in completed.values() for name in names}, replacements
 
 
+def upsert_prefix(files: list[str], loaded: set[str]) -> set[str]:
+    """Replay later shards of the same table whenever an earlier write is pending."""
+    completed = loaded.copy()
+    pending: set[str] = set()
+    for name in sorted(files):
+        if kind := get_zip_file_type(name):
+            if name not in loaded:
+                pending.add(kind)
+            if kind in pending:
+                completed.discard(name)
+    return completed
+
+
 def run_postgres(
     pending_files: list[str],
     directory: str,
@@ -661,26 +677,31 @@ def run_postgres(
         if name in targets:
             targets[name].staged(name)
 
-    for group_files in group_files_by_dependency(waiting):
+    for group_files in group_files_by_dependency(sorted(waiting)):
         if not group_files:
             continue
 
         if workers > 1:
             logger.info(f"Processing {len(group_files)} files with {workers} workers...")
             with ThreadPoolExecutor(max_workers=workers) as executor:
-                futures = {
-                    executor.submit(
+                futures: dict[Future[None], str] = {}
+                latest: dict[str, Future[None]] = {}
+                for name in group_files:
+                    kind = get_zip_file_type(name)
+                    future = executor.submit(
                         pg_worker,
-                        f,
+                        name,
                         directory,
                         downloader,
                         config,
                         tracking_directory=state_directory,
                         monthly=monthly,
-                        stage_table=targets[f].table if f in targets else None,
-                    ): f
-                    for f in group_files
-                }
+                        stage_table=targets[name].table if name in targets else None,
+                        predecessor=latest.get(kind) if kind else None,
+                    )
+                    if kind and name not in targets:
+                        latest[kind] = future
+                    futures[future] = name
                 wait_for_workers(futures, "One or more workers failed, aborting to prevent data corruption", loaded)
         else:
             file_iterator = downloader.download_archives(directory, group_files)
@@ -935,9 +956,11 @@ def main(cfg: Config | None = None) -> None:
                         db, tracking_directory, all_files, previous, loaded, force=is_force
                     )
                 else:
+                    processed = set[str]() if is_force else upsert_prefix(all_files, loaded)
                     if is_force:
                         db.clear_processed_files(tracking_directory)
-                    processed = set[str]() if is_force else loaded
+                    elif processed != loaded:
+                        db.clear_processed_files(tracking_directory, keep=sorted(processed))
                 pending_files = [f for f in all_files if f not in processed]
             else:
                 pending_files = list(all_files)
