@@ -379,6 +379,26 @@ def test_custom_manifest_filename_preserves_monthly_manifest(tmp_path: Path) -> 
     assert ecf.table_provenance("regimes_tributarios")["cnpj.sourceMonth"] == "regimes-tributarios@abc123"
 
 
+def test_ecf_refresh_withdraws_only_its_manifest_once_the_table_is_valid(tmp_path: Path) -> None:
+    table = "regimes_tributarios"
+    monthly, ecf = tmp_path / "manifest.json", tmp_path / "manifest-ecf.json"
+    monthly.write_text("monthly")
+    ecf.write_text("previous")
+
+    invalid = ParquetWriter(tmp_path, source_month="regimes-tributarios@new")
+    invalid.write_batch(pl.DataFrame({"ano": [None]}, schema={"ano": pl.String}), table)
+    with pytest.raises(ValueError, match="Missing ECF tax year"):
+        invalid.flush_table(table)
+    assert ecf.read_text() == "previous"
+
+    revised = ParquetWriter(tmp_path, source_month="regimes-tributarios@new")
+    row = {"ano": "2024", "cnpj": "00000001000100", "cnpj_da_scp": "0", "forma_de_tributacao": "LUCRO REAL"}
+    revised.write_batch(pl.DataFrame([row]), table)
+    revised.flush_table(table)
+    assert not ecf.exists()
+    assert monthly.read_text() == "monthly"
+
+
 @pytest.mark.parametrize("typed", [True, False])
 def test_ecf_deduplicates_across_batches_without_collapsing_different_forms_or_scps(
     tmp_path: Path, typed: bool
