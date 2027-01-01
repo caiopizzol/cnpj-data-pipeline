@@ -29,6 +29,7 @@ def test_correction_replays_changed_archive(
     url, offline, downloads = source_server
     monkeypatch.setattr("sys.argv", ["cnpj-pipeline"])
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
     cfg = Config(
         database_url=empty_db.database_url,
         base_url=url,
@@ -78,6 +79,7 @@ def test_legacy_markers_require_explicit_refresh_even_with_cached_files(
     url, _, downloads = source_server
     monkeypatch.setattr("sys.argv", ["cnpj-pipeline"])
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
     cfg = Config(database_url=empty_db.database_url, base_url=url, temp_dir=str(tmp_path), keep_files=True)
     main(cfg)
     with empty_db.connect() as conn, conn.cursor() as cur:
@@ -114,3 +116,57 @@ def test_overlapping_run_records_the_last_loaded_version(empty_db: Database) -> 
     for version in ("v2", "v2", "v1"):
         empty_db.mark_processed("2024-01", "Cnaes.zip", version)
         assert empty_db.monthly_versions("2024-01") == {"Cnaes.zip": version}
+
+
+def test_restricted_loader_finishes_a_month_on_the_legacy_schema(
+    empty_db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source_files: dict[str, dict[str, str]],
+    source_server: tuple[str, Event, list[str]],
+) -> None:
+    url, _, downloads = source_server
+    monkeypatch.setattr("sys.argv", ["cnpj-pipeline"])
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    with empty_db.connect() as conn, conn.cursor() as cur:
+        cur.execute("ALTER TABLE processed_files DROP COLUMN source_version")
+        cur.execute("GRANT SELECT, INSERT, UPDATE ON cnaes, empresas TO PUBLIC")
+        cur.execute("GRANT SELECT, INSERT, DELETE ON processed_files TO PUBLIC")
+    restricted = f"{empty_db.database_url}?options=-c%20role%3Dpg_read_all_data"
+    cfg = Config(database_url=restricted, base_url=url, temp_dir=str(tmp_path))
+    main(cfg)
+    assert empty_db.get_processed_files("2024-01") == set(source_files)
+    downloads.clear()
+    main(cfg)
+    assert downloads == []
+
+
+def test_progress_upgrade_runs_before_this_run_reads_progress(
+    empty_db: Database,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source_files: dict[str, dict[str, str]],
+    source_server: tuple[str, Event, list[str]],
+) -> None:
+    url, _, _ = source_server
+    monkeypatch.setattr("sys.argv", ["cnpj-pipeline"])
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    with empty_db.connect() as conn, conn.cursor() as cur:
+        cur.execute("ALTER TABLE processed_files DROP COLUMN source_version")
+    upgrade = Database.monthly_versions
+    held: list[object] = []
+
+    def record_locks(db: Database, directory: str) -> dict[str, str] | None:
+        with db.connect().cursor() as cur:
+            cur.execute(
+                "SELECT count(*) FROM pg_locks WHERE pid = pg_backend_pid() AND relation = 'processed_files'::regclass"
+            )
+            held.append(cur.fetchone())
+        return upgrade(db, directory)
+
+    with patch.object(Database, "monthly_versions", record_locks):
+        main(Config(database_url=empty_db.database_url, base_url=url, temp_dir=str(tmp_path)))
+    assert held == [(0,)]
+    assert empty_db.monthly_versions("2024-01") == dict.fromkeys(source_files, "")

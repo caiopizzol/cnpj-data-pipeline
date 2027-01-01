@@ -185,46 +185,43 @@ class Database:
             raise
 
     def monthly_versions(self, directory: str) -> dict[str, str] | None:
-        """Upgrade only the progress table. Restricted loaders can keep using the legacy schema."""
+        """Upgrade only the progress table. Restricted loaders can keep using the legacy schema.
+
+        Call it before reading progress. Two runs that both hold a read lock would deadlock on the upgrade.
+        """
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute(
-                "SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid = c.oid "
-                "AND attname = 'source_version' AND NOT attisdropped), pg_has_role(c.relowner, 'USAGE') "
-                "FROM pg_class c WHERE c.oid = 'processed_files'::regclass"
+                "SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'processed_files'::regclass "
+                "AND attname = 'source_version' AND NOT attisdropped)"
             )
-            match cur.fetchone():
-                case (True, bool()):
-                    pass
-                case (False, True):
-                    cur.execute("ALTER TABLE processed_files ADD COLUMN IF NOT EXISTS source_version TEXT")
-                case (False, False):
+            if cur.fetchone() != (True,):
+                cur.execute(
+                    "SELECT pg_has_role(relowner, 'USAGE') FROM pg_class WHERE oid = 'processed_files'::regclass"
+                )
+                if cur.fetchone() != (True,):
                     logger.warning(
                         "Archive corrections cannot be detected. Ask the table owner to run "
                         "ALTER TABLE processed_files ADD COLUMN IF NOT EXISTS source_version TEXT"
                     )
                     return None
-                case _:
-                    raise RuntimeError("Could not inspect processed_files")
+                cur.execute("ALTER TABLE processed_files ADD COLUMN IF NOT EXISTS source_version TEXT")
             cur.execute(
-                "SELECT filename, source_version FROM processed_files WHERE directory = %s",
+                "SELECT filename FROM processed_files WHERE directory = %s AND source_version IS NULL ORDER BY 1",
                 (directory,),
             )
-            versions: dict[str, str] = {}
-            unversioned: list[str] = []
-            for row in cur.fetchall():
-                match row:
-                    case (str() as name, str() as version):
-                        versions[name] = version
-                    case (str() as name, None):
-                        unversioned.append(name)
-                    case _:
-                        raise ValueError("Invalid archive version")
+            unversioned = [_text_column(row) for row in cur.fetchall()]
+            cur.execute(
+                "SELECT filename, source_version FROM processed_files "
+                "WHERE directory = %s AND source_version IS NOT NULL",
+                (directory,),
+            )
+            recorded: list[tuple[object, ...]] = cur.fetchall()
             if unversioned:
                 logger.warning(
                     "No recorded version for %s. Use --force once to detect their corrections.",
-                    ", ".join(sorted(unversioned)),
+                    ", ".join(unversioned),
                 )
-            return versions
+            return {str(name): str(version) for name, version in recorded}
 
     def mark_processed(self, directory: str, filename: str, version: str | None = None):
         """Mark a file as processed. An overlapping run may have marked it first, so the last writer's version wins.

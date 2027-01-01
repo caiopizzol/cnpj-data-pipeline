@@ -977,6 +977,7 @@ def main(cfg: Config | None = None) -> None:
                 logger.info(f"Parquet mode: output to {output.parquet_output_dir}")
 
             replacements: list[Replacement] = []
+            recorded = db.monthly_versions(tracking_directory) if db and not is_ecf else None
             previous = set(db.other_month_files(tracking_directory)) if db else set[str]()
             loaded = set(db.get_processed_files(tracking_directory)) if db else set[str]()
             if not is_ecf:
@@ -991,7 +992,6 @@ def main(cfg: Config | None = None) -> None:
             if db and isinstance(output, PostgresOutput) and not is_ecf:
                 if is_force:
                     logger.info(f"Force mode: reprocessing files for {tracking_directory}")
-                recorded = db.monthly_versions(tracking_directory)
                 listed = dict(downloader.listed_versions(remote_directory))
                 versions = {name: listed.get(name, "") for name in all_files}
                 changed = {
