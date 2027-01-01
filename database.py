@@ -184,16 +184,62 @@ class Database:
             logger.error(f"Failed to get processed files: {e}")
             raise
 
-    def mark_processed(self, directory: str, filename: str):
-        """Mark a file as processed."""
+    def monthly_versions(self, directory: str) -> dict[str, str] | None:
+        """Upgrade only the progress table. Restricted loaders can keep using the legacy schema.
+
+        Call it before reading progress. Two runs that both hold a read lock would deadlock on the upgrade.
+        """
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'processed_files'::regclass "
+                "AND attname = 'source_version' AND NOT attisdropped)"
+            )
+            if cur.fetchone() != (True,):
+                cur.execute(
+                    "SELECT pg_has_role(relowner, 'USAGE') FROM pg_class WHERE oid = 'processed_files'::regclass"
+                )
+                if cur.fetchone() != (True,):
+                    logger.warning(
+                        "Archive corrections cannot be detected. Ask the table owner to run "
+                        "ALTER TABLE processed_files ADD COLUMN IF NOT EXISTS source_version TEXT"
+                    )
+                    return None
+                cur.execute("ALTER TABLE processed_files ADD COLUMN IF NOT EXISTS source_version TEXT")
+            cur.execute("SELECT filename, source_version FROM processed_files WHERE directory = %s", (directory,))
+            markers: list[tuple[object, ...]] = cur.fetchall()
+        if unversioned := sorted(str(name) for name, version in markers if version is None):
+            logger.warning(
+                "No recorded version for %s. Use --force once to detect their corrections.", ", ".join(unversioned)
+            )
+        return {str(name): str(version) for name, version in markers if version is not None}
+
+    def mark_processed(self, directory: str, filename: str, version: str | None = None):
+        """Mark a file as processed. An overlapping run may have marked it first, so the last writer's version wins.
+
+        Replace the marker instead of updating it because loader roles may lack the UPDATE privilege.
+        """
         conn = self.connect()
         with conn.cursor() as cur:
-            cur.execute(
-                """INSERT INTO processed_files (directory, filename)
-                   VALUES (%s, %s)
-                   ON CONFLICT (directory, filename) DO NOTHING""",
-                (directory, filename),
-            )
+            if version is None:
+                cur.execute(
+                    """INSERT INTO processed_files (directory, filename)
+                       VALUES (%s, %s)
+                       ON CONFLICT (directory, filename) DO NOTHING""",
+                    (directory, filename),
+                )
+            else:
+                insert = (
+                    "INSERT INTO processed_files (directory, filename, source_version) VALUES (%s, %s, %s) "
+                    "ON CONFLICT (directory, filename) DO NOTHING"
+                )
+                cur.execute(insert, (directory, filename, version))
+                if cur.rowcount == 0:
+                    cur.execute(
+                        "DELETE FROM processed_files WHERE directory = %s AND filename = %s "
+                        "AND source_version IS DISTINCT FROM %s",
+                        (directory, filename, version),
+                    )
+                    cur.execute(insert, (directory, filename, version))
             conn.commit()
 
     def clear_processed_files(self, directory: str, *, keep: list[str] | None = None):
@@ -283,7 +329,15 @@ class Database:
             yield stage
 
     def publish_stage(
-        self, table: str, directory: str, columns: list[str], archives: list[str], obsolete: list[str]
+        self,
+        table: str,
+        directory: str,
+        columns: list[str],
+        archives: list[str],
+        obsolete: list[str],
+        *,
+        stage_directory: str | None = None,
+        versions: dict[str, str] | None = None,
     ) -> None:
         """Replace the table contents and completion records in one transaction.
 
@@ -293,7 +347,7 @@ class Database:
         and STABLE functions take theirs before they wait.
         Deferred constraints are checked before the indexes because CREATE INDEX rejects pending checks.
         """
-        sources = [f"{directory}/{archive}" for archive in archives]
+        sources = [f"{stage_directory or directory}/{archive}" for archive in archives]
         names = ", ".join(f'"{column}"' for column in columns)
         with self.connect() as conn, conn.cursor() as cur:
             keys = ", ".join(f'"{key}"' for key in self._get_primary_keys(cur, table))
@@ -314,10 +368,16 @@ class Database:
                 "DELETE FROM processed_files WHERE directory ~ '^[0-9]{4}-[0-9]{2}$' AND filename = ANY(%s)",
                 (archives + obsolete,),
             )
-            cur.executemany(
-                "INSERT INTO processed_files (directory, filename) VALUES (%s, %s)",
-                [(directory, archive) for archive in archives],
-            )
+            if versions is None:
+                cur.executemany(
+                    "INSERT INTO processed_files (directory, filename) VALUES (%s, %s)",
+                    [(directory, archive) for archive in archives],
+                )
+            else:
+                cur.executemany(
+                    "INSERT INTO processed_files (directory, filename, source_version) VALUES (%s, %s, %s)",
+                    [(directory, archive, versions[archive]) for archive in archives],
+                )
 
     def _drop_rebuildable_indexes(self, cur: cursor, table: str) -> list[str]:
         """Drop plain indexes and return their definitions.
