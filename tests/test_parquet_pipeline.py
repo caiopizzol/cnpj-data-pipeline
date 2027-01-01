@@ -271,3 +271,52 @@ def test_short_second_record_never_publishes_a_table(
     assert "record 2" in caplog.text
     assert not (output / "empresas.parquet").exists()
     assert not (output / "manifest.json").exists()
+
+
+def test_failed_refresh_withdraws_manifest_until_hook_retry(
+    source_files: dict[str, dict[str, str]],
+    source_server: tuple[str, Event, list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import patch
+
+    from downloader import RemoteFile
+
+    url, _, downloads = source_server
+    monkeypatch.setattr("sys.argv", ["cnpj-pipeline"])
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    output = tmp_path / "out"
+    cfg = Config(
+        database_url="",
+        base_url=url,
+        temp_dir=str(tmp_path / "temp"),
+        output_format="parquet",
+        parquet_output_dir=str(output),
+    )
+    main(cfg)
+    manifest = output / "manifest.json"
+    assert manifest.is_file()
+    ecf = output / "manifest-ecf.json"
+    ecf.write_text("unrelated")
+    source_files["Cnaes.zip"]["CNAECSV.csv"] += '"0000001";"New"\n'
+    cfg = replace(cfg, post_file_command="publish")
+
+    def revised(file: RemoteFile) -> str:
+        return "v2" if file.name == "Cnaes.zip" else ""
+
+    def publish(command: list[str], *, check: bool) -> None:
+        if command[-1].endswith("cnaes.parquet"):
+            raise OSError("hook failed")
+
+    with patch.object(RemoteFile, "version_token", new=property(revised)):
+        with patch("main.subprocess.run", side_effect=publish), pytest.raises(SystemExit):
+            main(cfg)
+        assert pl.read_parquet(output / "cnaes.parquet").height == 2
+        assert not manifest.exists()
+        assert ecf.read_text() == "unrelated"
+        downloads.clear()
+        with patch("main.subprocess.run"):
+            main(cfg)
+        assert downloads == []
+        assert msgspec.json.decode(manifest.read_bytes(), type=Manifest)["tables"]["cnaes"]["rows"] == 2

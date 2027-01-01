@@ -175,6 +175,8 @@ class ParquetWriter:
         partial = self.output_dir / f"{table_name}.parquet.partial"
         if table_name == "regimes_tributarios":
             self.stats[table_name].rows = self._deduplicate_ecf(partial)
+        manifest = "manifest-ecf.json" if table_name == "regimes_tributarios" else "manifest.json"
+        (self.output_dir / manifest).unlink(missing_ok=True)
         partial.replace(path)
         self.stats[table_name].size_bytes = path.stat().st_size
         self.stats[table_name].file = path.name
