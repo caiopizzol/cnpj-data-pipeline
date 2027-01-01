@@ -40,6 +40,24 @@ def test_incomplete_listing_cannot_retire_history(
     assert empty_db.get_processed_files("2024-01") == previous
 
 
+@pytest.mark.parametrize("strategy", ["replace", "upsert"])
+def test_one_off_correction_is_not_expected_in_other_months(
+    empty_db: Database,
+    source_server: tuple[str, Event, list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    strategy: LoadingStrategy,
+) -> None:
+    url, _, _ = source_server
+    monkeypatch.setattr("sys.argv", ["cnpj-pipeline"])
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monthly = {"Cnaes.zip", "Empresas0.zip", "Empresas1.zip"}
+    for name in monthly | {"Empresas0-RF0819000032530.zip"}:
+        empty_db.mark_processed("2023-08", name)
+    main(Config(database_url=empty_db.database_url, base_url=url, temp_dir=str(tmp_path), loading_strategy=strategy))
+    assert empty_db.get_processed_files("2024-01") == monthly
+
+
 def test_first_official_month_needs_all_shards(
     empty_db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

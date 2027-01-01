@@ -17,6 +17,7 @@ import calendar
 import hashlib
 import json
 import logging
+import re
 import shlex
 import subprocess
 import sys
@@ -573,7 +574,10 @@ class Replacement:
 def validate_monthly_listing(
     files: list[str], directory: str, *, official: bool, previous: set[str], loaded: set[str], accept_change: bool
 ) -> None:
-    """Check the official inventory on first use and guard custom mirrors against shrinking listings."""
+    """Check the official inventory on first use and guard custom mirrors against shrinking listings.
+
+    A month can add one-off corrections such as Socios0-RF0819000032530.zip, so other months need not list them.
+    """
     listed = {name for name in files if get_zip_file_type(name)}
     if not listed:
         raise ValueError("No recognized monthly archives in listing")
@@ -582,7 +586,8 @@ def validate_monthly_listing(
     if accept_change:
         return
 
-    expected = {name for name in previous | loaded if get_zip_file_type(name)}
+    recurring = {name for name in previous if re.fullmatch(r"[a-z]+\d*\.zip", name, re.IGNORECASE)}
+    expected = {name for name in recurring | loaded if get_zip_file_type(name)}
     if official:
         expected.update(REFERENCE_FILES)
         expected.add("Simples.zip")
