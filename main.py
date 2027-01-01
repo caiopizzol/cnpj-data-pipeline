@@ -36,7 +36,7 @@ from tqdm import tqdm
 
 from config import Config, ParquetOutput, PostgresOutput
 from downloader import Downloader, RemoteFile
-from file_types import ECF_ZIP_PREFIXES, FILE_MAPPINGS, OUTPUT_COLUMNS, get_zip_file_type
+from file_types import ECF_ZIP_PREFIXES, FILE_MAPPINGS, OUTPUT_COLUMNS, REFERENCE_FILES, get_zip_file_type
 from file_types import get_file_priority as get_file_priority
 from file_types import group_files_by_dependency as group_files_by_dependency
 from processor import process_file
@@ -83,6 +83,7 @@ class Arguments(argparse.Namespace):
     list: bool
     month: str | None
     force: bool
+    accept_layout_change: bool
     ecf: bool
     ecf_report: Path | None
     monthly_report: Path | None
@@ -104,6 +105,11 @@ def parse_args() -> Arguments:
         "-f",
         action="store_true",
         help="Force re-processing even if already processed (PostgreSQL, and ECF Parquet refresh)",
+    )
+    parser.add_argument(
+        "--accept-layout-change",
+        action="store_true",
+        help="Allow missing monthly archives after independently verifying a changed source layout",
     )
     parser.add_argument(
         "--ecf",
@@ -564,8 +570,35 @@ class Replacement:
             self.db.publish_stage(self.table, self.directory, self.columns, self.archives, self.obsolete)
 
 
+def validate_monthly_listing(
+    files: list[str], directory: str, *, official: bool, previous: set[str], loaded: set[str], accept_change: bool
+) -> None:
+    """Check the official inventory on first use and guard custom mirrors against shrinking listings."""
+    listed = {name for name in files if get_zip_file_type(name)}
+    if not listed:
+        raise ValueError("No recognized monthly archives in listing")
+    if len(files) != len(set(files)):
+        raise ValueError("Duplicate archive in monthly listing")
+    if accept_change:
+        return
+
+    expected = {name for name in previous | loaded if get_zip_file_type(name)}
+    if official:
+        expected.update(REFERENCE_FILES)
+        expected.add("Simples.zip")
+        expected.update(f"{family}{i}.zip" for family in ("Empresas", "Estabelecimentos", "Socios") for i in range(10))
+    if missing := expected - listed:
+        message = "missing monthly archives"
+        if missing & loaded:
+            message = f"missing archives already loaded for {directory}"
+        raise ValueError(
+            f"Incomplete listing, {message}: {', '.join(sorted(missing))}. "
+            "Retry when complete. Use --accept-layout-change only after verifying the new inventory."
+        )
+
+
 def plan_replacements(
-    db: "Database", directory: str, files: list[str], *, force: bool
+    db: "Database", directory: str, files: list[str], previous: set[str], loaded: set[str], *, force: bool
 ) -> tuple[set[str], list[Replacement]]:
     """Return completed files and the tables to replace.
 
@@ -573,13 +606,12 @@ def plan_replacements(
     several months cannot be resumed safely, so all of its archives are loaded again.
     """
     obsolete: dict[str, list[str]] = {}
-    for name in db.other_month_files(directory):
+    for name in previous:
         if kind := get_zip_file_type(name):
             obsolete.setdefault(kind, []).append(name)
 
     completed: dict[str, list[str]] = {}
     conflicting: list[str] = []
-    loaded = db.get_processed_files(directory)
     for name in loaded:
         if kind := get_zip_file_type(name):
             if kind in obsolete:
@@ -587,13 +619,6 @@ def plan_replacements(
                 conflicting.append(name)
             elif not force:
                 completed.setdefault(kind, []).append(name)
-
-    listed = {get_zip_file_type(name) for name in files}
-    if missing := sorted(name for name in loaded - set(files) if get_zip_file_type(name) in listed - completed.keys()):
-        raise ValueError(
-            f"Incomplete listing, missing archives already loaded for {directory}: {', '.join(missing)}. "
-            "Retry when the listing is complete. If the source removed them, delete their processed_files rows."
-        )
 
     archives: dict[str, list[str]] = {}
     for name in files:
@@ -886,15 +911,28 @@ def main(cfg: Config | None = None) -> None:
                 logger.info(f"Parquet mode: output to {output.parquet_output_dir}")
 
             replacements: list[Replacement] = []
-            if db and isinstance(output, PostgresOutput):
+            previous = set(db.other_month_files(tracking_directory)) if db else set[str]()
+            loaded = set(db.get_processed_files(tracking_directory)) if db else set[str]()
+            if not is_ecf:
+                validate_monthly_listing(
+                    all_files,
+                    tracking_directory,
+                    official=config.base_url.rstrip("/") == Config.base_url,
+                    previous=previous,
+                    loaded=loaded,
+                    accept_change=args.accept_layout_change is True,
+                )
+            if db and isinstance(output, PostgresOutput) and not is_ecf:
                 if is_force:
                     logger.info(f"Force mode: reprocessing files for {tracking_directory}")
                 if output.loading_strategy == "replace":
-                    processed, replacements = plan_replacements(db, tracking_directory, all_files, force=is_force)
+                    processed, replacements = plan_replacements(
+                        db, tracking_directory, all_files, previous, loaded, force=is_force
+                    )
                 else:
                     if is_force:
                         db.clear_processed_files(tracking_directory)
-                    processed = db.get_processed_files(tracking_directory)
+                    processed = set[str]() if is_force else loaded
                 pending_files = [f for f in all_files if f not in processed]
             else:
                 pending_files = list(all_files)

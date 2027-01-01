@@ -42,7 +42,10 @@ def downloads(items: list[T]) -> Generator[T]:
 @pytest.fixture
 def cfg(tmp_path: Path) -> Config:
     return Config(
-        database_url="postgresql://test", temp_dir=str(tmp_path), parquet_output_dir=str(tmp_path / "parquet")
+        database_url="postgresql://test",
+        base_url="https://example.org",
+        temp_dir=str(tmp_path),
+        parquet_output_dir=str(tmp_path / "parquet"),
     )
 
 

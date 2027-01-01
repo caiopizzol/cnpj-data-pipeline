@@ -107,7 +107,7 @@ def test_return_to_previous_month_replays_replaced_shards(
     def load(month: str, expected: list[str]) -> None:
         files = ["Empresas0.zip"] if month == "2024-02" else ["Empresas0.zip", "Empresas1.zip"]
         downloads.clear()
-        monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--month", month])
+        monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--month", month, "--accept-layout-change"])
         with (
             patch("main.Downloader.get_available_directories", return_value=["2024-01", "2024-02"]),
             patch("main.Downloader.get_directory_files", return_value=files),
@@ -136,7 +136,7 @@ def test_return_to_previous_month_replays_replaced_shards(
     assert empty_db.get_processed_files("regimes-tributarios@v1") == {"entidades-lucro-real.zip"}
 
     empty_db.mark_processed("2024-02", "Empresas0.zip")
-    monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--month", "2024-01", "--force"])
+    monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--month", "2024-01", "--force", "--accept-layout-change"])
     with (
         patch("main.Downloader.get_available_directories", return_value=["2024-01", "2024-02"]),
         patch("main.Downloader.get_directory_files", return_value=["Empresas0.zip", "Empresas1.zip"]),
@@ -263,6 +263,6 @@ def test_forced_replace_rejects_a_listing_that_lost_loaded_archives(
     )
     with pytest.raises(SystemExit):
         main(cfg)
-    assert "missing archives already loaded for 2024-01: Empresas0.zip." in caplog.text
+    assert "missing archives already loaded for 2024-01: Empresas0.zip, Socios0.zip." in caplog.text
     assert downloads == []
     assert empty_db.get_processed_files("2024-01") == {"Empresas0.zip", "Socios0.zip"}
