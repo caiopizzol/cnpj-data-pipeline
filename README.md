@@ -28,7 +28,7 @@ just run --list
 just run
 ```
 
-Escolha `just run --month 2024-11` para carregar uma competência específica. Agende `just run --ecf` separadamente para os regimes tributários. Para execuções simultâneas, use pastas `TEMP_DIR` distintas.
+Escolha `just run --month 2024-11` para carregar uma competência específica. Agende `just run --ecf` separadamente para os regimes tributários. Use uma pasta `TEMP_DIR` por execução. Reserve espaço para os ZIPs, os CSVs extraídos e uma cópia UTF-8 por processo (`PROCESS_WORKERS`). Um CSV de 7,5 GB pode exigir mais de 15 GB com a cópia.
 
 Para exportar sem banco, use `OUTPUT_FORMAT=parquet just run`. Para exportações simultâneas, use também pastas `PARQUET_OUTPUT_DIR` distintas. Troque a pasta de saída ao mudar de mês ou alternar `PARQUET_TYPED_OUTPUT`.
 

@@ -617,6 +617,7 @@ class TestConvertEncoding:
         utf8_file = convert_encoding(iso_file)
 
         try:
+            assert utf8_file.parent == iso_file.parent
             result = utf8_file.read_text(encoding="UTF-8")
             assert "São Paulo" in result
             assert "Açúcar" in result
@@ -736,6 +737,7 @@ class TestProcessFile:
 
         utf8_files_after = len(list(temp_dir.glob("*.utf8.csv")))
         assert utf8_files_after == utf8_files_before
+        assert not list(tmp_path.glob("*.utf8.csv"))
 
     def test_preserves_rows_with_small_requested_batch_size(self, tmp_path: Path) -> None:
         """Batches reach the requested size, keep source order, and leave only the last one short."""

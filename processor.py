@@ -155,7 +155,7 @@ def check_layout(
 
 def convert_encoding(file_path: Path, file_type: str | None = None, *, trace: Trace | None = None) -> Path:
     """Validate monthly records during conversion, avoiding another pass over the file."""
-    fd, tmp_path = tempfile.mkstemp(suffix=".utf8.csv")
+    fd, tmp_path = tempfile.mkstemp(suffix=".utf8.csv", dir=file_path.parent)
     os.close(fd)
     utf8_file = Path(tmp_path)
     try:
