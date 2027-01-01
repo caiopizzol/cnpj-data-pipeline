@@ -28,6 +28,7 @@ from contextlib import ExitStack, closing, contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import date
 from functools import partial
+from itertools import zip_longest
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Lock
@@ -222,6 +223,7 @@ def pg_worker(
     tracking_directory: str | None = None,
     monthly: InputRun | None = None,
     stage_table: str | None = None,
+    earlier_writes: Sequence[Future[None]] = (),
 ) -> None:
     """Worker: download, process, and load one file to PostgreSQL."""
     from database import Database
@@ -229,7 +231,12 @@ def pg_worker(
     state_directory = directory if tracking_directory is None else tracking_directory
     db = Database(cfg.database_url, retry_attempts=cfg.retry_attempts)
     try:
+        for write in earlier_writes:
+            if write.done():
+                write.result()
         paths = downloader.download_file(directory, zip_filename)
+        for write in earlier_writes:
+            write.result()
         load_postgres_archive(
             SourceArchive.from_paths(zip_filename, paths),
             state_directory,
@@ -607,7 +614,7 @@ def plan_replacements(
 ) -> tuple[set[str], list[Replacement]]:
     """Return completed files and the tables to replace.
 
-    A table that this month already replaced only receives its new archives. One with markers from
+    A table that this month already replaced is not staged again; new archives are upserted. One with markers from
     several months cannot be resumed safely, so all of its archives are loaded again.
     """
     obsolete: dict[str, list[str]] = {}
@@ -640,6 +647,27 @@ def plan_replacements(
     return {name for names in completed.values() for name in names}, replacements
 
 
+def upsert_prefix(files: list[str], loaded: set[str]) -> set[str]:
+    """Replay later shards of the same table whenever an earlier write is pending."""
+    completed = loaded.copy()
+    pending: set[str] = set()
+    for name in sorted(files):
+        if kind := get_zip_file_type(name):
+            if name not in loaded:
+                pending.add(kind)
+            if kind in pending:
+                completed.discard(name)
+    return completed
+
+
+def alternate_tables(files: list[str]) -> list[str]:
+    """Keep each table's order but spread tables out, so workers do not all wait for the same one."""
+    tables: dict[str | None, list[str]] = {}
+    for name in files:
+        tables.setdefault(get_zip_file_type(name), []).append(name)
+    return [name for names in zip_longest(*tables.values()) for name in names if name is not None]
+
+
 def run_postgres(
     pending_files: list[str],
     directory: str,
@@ -661,29 +689,36 @@ def run_postgres(
         if name in targets:
             targets[name].staged(name)
 
-    for group_files in group_files_by_dependency(waiting):
+    for group_files in group_files_by_dependency(sorted(waiting)):
         if not group_files:
             continue
 
         if workers > 1:
             logger.info(f"Processing {len(group_files)} files with {workers} workers...")
             with ThreadPoolExecutor(max_workers=workers) as executor:
-                futures = {
-                    executor.submit(
+                futures: dict[Future[None], str] = {}
+                writes: dict[str, list[Future[None]]] = {}
+                for name in group_files if targets else alternate_tables(group_files):
+                    kind = get_zip_file_type(name)
+                    future = executor.submit(
                         pg_worker,
-                        f,
+                        name,
                         directory,
                         downloader,
                         config,
                         tracking_directory=state_directory,
                         monthly=monthly,
-                        stage_table=targets[f].table if f in targets else None,
-                    ): f
-                    for f in group_files
-                }
+                        stage_table=targets[name].table if name in targets else None,
+                        earlier_writes=tuple(writes.get(kind, ())) if kind else (),
+                    )
+                    if kind and name not in targets:
+                        writes.setdefault(kind, []).append(future)
+                    futures[future] = name
                 wait_for_workers(futures, "One or more workers failed, aborting to prevent data corruption", loaded)
         else:
-            file_iterator = downloader.download_archives(directory, group_files)
+            file_iterator = downloader.download_archives(
+                directory, group_files, ordered=any(name not in targets for name in group_files)
+            )
             with (
                 closing(file_iterator),
                 tqdm(file_iterator, total=len(group_files), desc="Processing", unit="file") as pbar,
@@ -931,13 +966,16 @@ def main(cfg: Config | None = None) -> None:
                 if is_force:
                     logger.info(f"Force mode: reprocessing files for {tracking_directory}")
                 if output.loading_strategy == "replace":
-                    processed, replacements = plan_replacements(
+                    completed, replacements = plan_replacements(
                         db, tracking_directory, all_files, previous, loaded, force=is_force
                     )
                 else:
+                    completed = set[str]() if is_force else loaded
                     if is_force:
                         db.clear_processed_files(tracking_directory)
-                    processed = set[str]() if is_force else loaded
+                processed = upsert_prefix(all_files, completed)
+                if replay := completed - processed:
+                    db.clear_processed_files(tracking_directory, keep=sorted(loaded - replay))
                 pending_files = [f for f in all_files if f not in processed]
             else:
                 pending_files = list(all_files)

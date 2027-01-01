@@ -251,12 +251,18 @@ class Downloader:
             for path in paths:
                 yield path, filename
 
-    def download_archives(self, directory: str, files: list[str]) -> Generator[tuple[list[Path], str]]:
-        """Yield all CSV paths from each completed ZIP, keeping archive boundaries."""
+    def download_archives(
+        self, directory: str, files: list[str], *, ordered: bool = False
+    ) -> Generator[tuple[list[Path], str]]:
+        """Yield all CSV paths from each completed ZIP, in the given order if ordered."""
         if not files:
             return
 
         self._prune_stale_partials(directory)
+
+        if ordered:
+            yield from self._download_parallel(directory, files, ordered=True)
+            return
 
         reference_files = [f for f in files if f in REFERENCE_FILES]
         data_files = [f for f in files if f not in REFERENCE_FILES]
@@ -267,7 +273,9 @@ class Downloader:
         if data_files:
             yield from self._download_parallel(directory, data_files)
 
-    def _download_parallel(self, directory: str, files: list[str]) -> Iterator[tuple[list[Path], str]]:
+    def _download_parallel(
+        self, directory: str, files: list[str], *, ordered: bool = False
+    ) -> Iterator[tuple[list[Path], str]]:
         """Download data files in parallel using ThreadPoolExecutor."""
         with ThreadPoolExecutor(max_workers=self.config.download_workers) as executor:
             next_file_index = 0
@@ -283,7 +291,10 @@ class Downloader:
 
             submit_until_limit()
             while future_to_filename:
-                completed_futures, _ = wait(future_to_filename, return_when=FIRST_COMPLETED)
+                if ordered:
+                    completed_futures = {next(iter(future_to_filename))}
+                else:
+                    completed_futures, _ = wait(future_to_filename, return_when=FIRST_COMPLETED)
                 completed_downloads: list[tuple[str, list[Path]]] = []
                 for future in completed_futures:
                     filename = future_to_filename.pop(future)
