@@ -32,18 +32,18 @@ Escolha `just run --month 2024-11` para carregar uma competência específica. A
 
 Para exportar sem banco, use `OUTPUT_FORMAT=parquet just run`. Para exportações simultâneas, use também pastas `PARQUET_OUTPUT_DIR` distintas. Troque a pasta de saída ao mudar de mês ou alternar `PARQUET_TYPED_OUTPUT`.
 
-Para usar a imagem publicada sem clonar o projeto
+Consulte `just run --help`, `just --list`, os padrões em [config.py](config.py) e as opções de download em [.env.example](.env.example). Para usar a imagem publicada sem clonar o projeto
 
 ```bash
 docker run --rm ghcr.io/caiopizzol/cnpj-data-pipeline --list
 docker run --rm -e OUTPUT_FORMAT=parquet -v "$PWD/parquet:/app/parquet" ghcr.io/caiopizzol/cnpj-data-pipeline
 ```
 
-Consulte `just run --help` para as opções e `just --list` para os comandos. Veja os valores padrão em [config.py](config.py) e como ajustar as tentativas de download em [.env.example](.env.example).
+A primeira carga no PostgreSQL usa `upsert` por padrão. Antes de mudar de mês, defina `LOADING_STRATEGY` no `.env`. Escolha `replace` para manter só os registros da nova competência. Com `upsert`, sócios que saíram e outros registros removidos continuam no banco. Se o seu `.env` já define `upsert`, a carga continua com um aviso.
 
 ## Antes de atualizar
 
-- [Migre bancos antigos e receitas removidas](docs/upgrading.md) antes de repetir a carga.
+- [Migre bancos antigos e receitas removidas](docs/upgrading.md) antes de repetir a carga. Para remover dados antigos acumulados por `upsert`, confira os requisitos abaixo e rode `LOADING_STRATEGY=replace just run --month 2024-11 --force` uma vez, substituindo `2024-11` pelo mês desejado.
 - Com `LOADING_STRATEGY=replace`, cada tabela mantém o mês anterior até o novo ficar completo, e as leituras esperam durante a troca, também na ECF. As tabelas trocam de mês em momentos diferentes. Use um destino separado se os leitores precisarem de todas no mesmo mês. Confira o espaço em disco, as permissões e o efeito em backups e leituras simultâneas em [.env.example](.env.example).
 - Para isolar um schema, crie-o antes e deixe apenas ele no `search_path`. Incluir `public` pode fazer a carga reutilizar tabelas antigas. No shell, use aspas em URLs com parâmetros, como `DATABASE_URL='postgres://user:pass@host:5432/cnpj?sslmode=require&options=-c%20search_path%3Dcnpj'`.
 - Se a Receita corrigir a ECF sem mudar os metadados dos arquivos, rode `just run --ecf --force`. Para gerar de novo o relatório após a gravação no PostgreSQL, rode `just run --ecf --force --ecf-report ecf.json`.

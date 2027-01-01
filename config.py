@@ -85,6 +85,7 @@ class Config:
     base_url: str = "https://arquivos.receitafederal.gov.br/public.php/webdav"
     share_token: str = "YggdBLfdninEJX9"
     ecf_share_token: str = "MPPfFit7g7zdA8C"
+    require_strategy_choice: bool = False
 
     def __post_init__(self) -> None:
         output_format(self.output_format)
@@ -135,6 +136,7 @@ class Config:
             progress_log_interval=int(os.getenv("PROGRESS_LOG_INTERVAL", "30")),
             keep_files=os.getenv("KEEP_DOWNLOADED_FILES", "false").lower() == "true",
             loading_strategy=loading_strategy(os.getenv("LOADING_STRATEGY", "upsert").lower()),
+            require_strategy_choice="LOADING_STRATEGY" not in os.environ,
             output_format=output_format(os.getenv("OUTPUT_FORMAT", "postgres").lower()),
             parquet_output_dir=os.getenv("PARQUET_OUTPUT_DIR", "./parquet"),
             parquet_typed_output=os.getenv("PARQUET_TYPED_OUTPUT", "false").lower() == "true",
