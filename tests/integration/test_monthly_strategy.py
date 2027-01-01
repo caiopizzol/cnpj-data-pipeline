@@ -20,6 +20,7 @@ def test_implicit_upsert_requires_a_choice_before_a_new_month(
     url, _, downloads = source_server
     monkeypatch.setattr("sys.argv", ["cnpj-pipeline"])
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
     monkeypatch.setenv("DATABASE_URL", empty_db.database_url)
     monkeypatch.setenv("BASE_URL", url)
@@ -61,6 +62,7 @@ def test_implicit_strategy_allows_first_month_and_same_month_rerun(
 ) -> None:
     url, _, downloads = source_server
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
     monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
     monkeypatch.setenv("DATABASE_URL", empty_db.database_url)
     monkeypatch.setenv("BASE_URL", url)
@@ -74,3 +76,28 @@ def test_implicit_strategy_allows_first_month_and_same_month_rerun(
     monkeypatch.setattr("sys.argv", ["cnpj-pipeline", *(["--force"] if forced else [])])
     main()
     assert len(downloads) == (3 if forced else 0)
+
+
+def test_implicit_strategy_allows_corrections_to_a_month_loaded_beside_older_ones(
+    empty_db: Database,
+    source_files: dict[str, dict[str, str]],
+    source_server: tuple[str, Event, list[str]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    url, _, downloads = source_server
+    monkeypatch.setattr("sys.argv", ["cnpj-pipeline"])
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
+    monkeypatch.setenv("DATABASE_URL", empty_db.database_url)
+    monkeypatch.setenv("BASE_URL", url)
+    monkeypatch.setenv("TEMP_DIR", str(tmp_path))
+    monkeypatch.delenv("LOADING_STRATEGY", raising=False)
+    for name in source_files:
+        empty_db.mark_processed("2023-12", name)
+        empty_db.mark_processed("2024-01", name, "superseded" if name == "Empresas1.zip" else "")
+    main(Config.from_env())
+    assert downloads == ["/2024-01/Empresas1.zip"]
+    assert "former partners" in caplog.text
