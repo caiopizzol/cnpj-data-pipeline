@@ -251,14 +251,16 @@ class Downloader:
             for path in paths:
                 yield path, filename
 
-    def download_archives(self, directory: str, files: list[str]) -> Generator[tuple[list[Path], str]]:
-        """Yield all CSV paths from each completed ZIP, keeping archive boundaries."""
+    def download_archives(
+        self, directory: str, files: list[str], *, ordered: bool = False
+    ) -> Generator[tuple[list[Path], str]]:
+        """Yield all CSV paths from each completed ZIP, in the given order if ordered."""
         if not files:
             return
 
         self._prune_stale_partials(directory)
 
-        if directory and self.config.output_format == "postgres" and self.config.loading_strategy == "upsert":
+        if ordered:
             yield from self._download_parallel(directory, files, ordered=True)
             return
 
