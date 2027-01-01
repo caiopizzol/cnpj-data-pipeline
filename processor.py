@@ -3,8 +3,6 @@
 import csv
 import hashlib
 import logging
-import os
-import tempfile
 from collections import Counter
 from collections.abc import Callable, Generator, Iterable, Iterator
 from datetime import date
@@ -154,12 +152,14 @@ def check_layout(
 
 
 def convert_encoding(file_path: Path, file_type: str | None = None, *, trace: Trace | None = None) -> Path:
-    """Validate monthly records during conversion, avoiding another pass over the file."""
-    fd, tmp_path = tempfile.mkstemp(suffix=".utf8.csv", dir=file_path.parent)
-    os.close(fd)
-    utf8_file = Path(tmp_path)
+    """Validate monthly records during conversion, avoiding another pass over the file.
+
+    The copy's name is fixed so that a retry replaces the one a killed run left behind.
+    """
+    utf8_file = file_path.with_name(f"{file_path.name}.utf8.partial")
+    utf8_file.unlink(missing_ok=True)
     try:
-        with open(file_path, encoding="ISO-8859-1") as infile, open(utf8_file, "w", encoding="UTF-8") as outfile:
+        with open(file_path, encoding="ISO-8859-1") as infile, open(utf8_file, "x", encoding="UTF-8") as outfile:
             if file_type is None:
                 outfile.writelines(infile)
             else:

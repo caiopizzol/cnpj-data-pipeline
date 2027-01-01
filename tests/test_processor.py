@@ -1,11 +1,8 @@
 """Tests for processor module."""
 
-import os
-import tempfile
 import uuid
 from datetime import date
 from pathlib import Path
-from unittest.mock import patch
 
 import polars as pl
 import pytest
@@ -640,18 +637,29 @@ class TestConvertEncoding:
             utf8_file.unlink(missing_ok=True)
 
     def test_cleans_up_temp_file_on_read_error(self, tmp_path: Path) -> None:
-        """Temp file should be deleted if the source file can't be read."""
-        missing_file = tmp_path / "nonexistent.csv"
-        temp_file = tmp_path / "leaked.utf8.csv"
+        """A missing or rejected source leaves no copy behind."""
+        source = tmp_path / "CNAECSV.csv"
+        with pytest.raises(FileNotFoundError):
+            convert_encoding(source)
+        assert not list(tmp_path.iterdir())
 
-        with patch(
-            "processor.tempfile.mkstemp",
-            return_value=(os.open(str(temp_file), os.O_CREAT | os.O_WRONLY), str(temp_file)),
-        ):
-            with pytest.raises(FileNotFoundError):
-                convert_encoding(missing_file)
+        source.write_text("0111301;Test\n0111302\n", encoding="ISO-8859-1")
 
-        assert not temp_file.exists()
+        with pytest.raises(LayoutDriftError):
+            convert_encoding(source, "CNAECSV")
+
+        assert list(tmp_path.iterdir()) == [source]
+
+    def test_retry_replaces_copy_left_by_killed_run(self, tmp_path: Path) -> None:
+        source = tmp_path / "CNAECSV.csv"
+        source.write_text("0111301;Descrição antiga\n0111302;Café\n", encoding="ISO-8859-1")
+        leftover = convert_encoding(source)
+        source.write_text("0111301;Açúcar\n", encoding="ISO-8859-1")
+
+        retried = convert_encoding(source)
+
+        assert retried.read_text(encoding="UTF-8") == "0111301;Açúcar\n"
+        assert set(tmp_path.iterdir()) == {source, leftover}
 
 
 class TestProcessFile:
@@ -730,14 +738,12 @@ class TestProcessFile:
         cnae_file = tmp_path / "CNAECSV.csv"
         cnae_file.write_text("0111301;Test", encoding="ISO-8859-1")
 
-        temp_dir = Path(tempfile.gettempdir())
-        utf8_files_before = len(list(temp_dir.glob("*.utf8.csv")))
+        batches = process_file(cnae_file)
+        next(batches)
+        assert len(list(tmp_path.iterdir())) == 2
+        assert list(batches) == []
 
-        list(process_file(cnae_file))
-
-        utf8_files_after = len(list(temp_dir.glob("*.utf8.csv")))
-        assert utf8_files_after == utf8_files_before
-        assert not list(tmp_path.glob("*.utf8.csv"))
+        assert list(tmp_path.iterdir()) == [cnae_file]
 
     def test_preserves_rows_with_small_requested_batch_size(self, tmp_path: Path) -> None:
         """Batches reach the requested size, keep source order, and leave only the last one short."""
