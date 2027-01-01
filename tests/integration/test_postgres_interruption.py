@@ -114,6 +114,7 @@ def test_killed_pipeline_replays_like_uninterrupted_load(
 
     killed = subprocess.run([*command, "yes"], capture_output=True, timeout=60)
     assert killed.returncode == -signal.SIGKILL, killed.stderr.decode()
+    assert len(list((tmp_path / "downloads").glob("*.utf8.*"))) == 1
     if strategy == "upsert":
         assert 1000 < len(snapshot()) < len(expected)
         assert empty_db.get_processed_files("2024-01") == {"Socios0.zip"}
@@ -127,6 +128,7 @@ def test_killed_pipeline_replays_like_uninterrupted_load(
     assert snapshot() == expected
     assert empty_db.get_processed_files("2024-01") == {"Socios0.zip", "Socios1.zip"}
     assert "/2024-01/Socios0.zip" not in downloads
+    assert not list((tmp_path / "downloads").glob("*.utf8.*"))
     empty_db.connect().commit()
 
     downloads.clear()
