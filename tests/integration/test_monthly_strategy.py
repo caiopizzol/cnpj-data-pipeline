@@ -30,7 +30,7 @@ def test_implicit_upsert_requires_a_choice_before_a_new_month(
         cur.execute("INSERT INTO empresas (cnpj_basico) VALUES ('99999999')")
     with pytest.raises(SystemExit):
         main(Config.from_env())
-    assert "LOADING_STRATEGY=replace" in caplog.text
+    assert "LOADING_STRATEGY is not set" in caplog.text
     assert not downloads
     caplog.clear()
     monkeypatch.setenv("LOADING_STRATEGY", "upsert")
@@ -39,6 +39,10 @@ def test_implicit_upsert_requires_a_choice_before_a_new_month(
     with empty_db.connect() as conn, conn.cursor() as cur:
         cur.execute("SELECT count(*) FROM empresas")
         assert cur.fetchone() == (3,)
+    downloads.clear()
+    monkeypatch.delenv("LOADING_STRATEGY")
+    main(Config.from_env())
+    assert not downloads
     monkeypatch.setenv("LOADING_STRATEGY", "replace")
     monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--force"])
     main(Config.from_env())

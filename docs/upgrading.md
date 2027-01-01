@@ -16,7 +16,7 @@ Faça backup e confira as dependências antes de apagar as tabelas. Aponte `DATA
 psql "${DATABASE_URL:?Defina DATABASE_URL}" -X -v ON_ERROR_STOP=1 --single-transaction \
   -c 'DROP TABLE IF EXISTS socios_clean, socios_detalhe, socios_quality_flags, socios' \
   -f initial.sql \
-  -c "DELETE FROM processed_files WHERE directory = '2026-05' AND filename ILIKE 'Socios%.zip'" &&
+  -c "DELETE FROM processed_files WHERE filename ILIKE 'Socios%.zip'" &&
   DATABASE_URL="$DATABASE_URL" just run --month 2026-05
 ```
 

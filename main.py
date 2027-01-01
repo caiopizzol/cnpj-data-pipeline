@@ -1015,14 +1015,14 @@ def main(cfg: Config | None = None) -> None:
                     processed = set[str]() if is_force else upsert_prefix(all_files, loaded - changed)
                     prior_tables = {get_zip_file_type(name) for name in previous}
                     if any(get_zip_file_type(name) in prior_tables - {None} for name in set(all_files) - processed):
-                        warning = (
-                            "Upsert retains rows removed from the new month, including former partners. "
-                            "Set LOADING_STRATEGY=replace for a current snapshot or LOADING_STRATEGY=upsert "
-                            "to keep removed rows."
-                        )
+                        retained = "Upsert retains rows removed from the new month, including former partners."
                         if config.require_strategy_choice:
-                            raise ValueError(warning)
-                        logger.warning(warning)
+                            raise ValueError(
+                                f"LOADING_STRATEGY is not set and another month is already loaded. {retained} "
+                                "Set LOADING_STRATEGY=replace for a current snapshot or LOADING_STRATEGY=upsert "
+                                "to keep removed rows."
+                            )
+                        logger.warning("%s Set LOADING_STRATEGY=replace for a current snapshot.", retained)
                     if is_force:
                         db.clear_processed_files(tracking_directory)
                     elif processed != loaded:
