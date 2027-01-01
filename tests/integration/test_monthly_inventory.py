@@ -26,6 +26,7 @@ def test_incomplete_listing_cannot_retire_history(
     url, _, downloads = source_server
     monkeypatch.setattr("sys.argv", ["cnpj-pipeline", "--force"])
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
     cfg = Config(database_url=empty_db.database_url, base_url=url, temp_dir=str(tmp_path), loading_strategy=strategy)
     previous = {"Cnaes.zip", "Empresas0.zip", "Empresas1.zip"}
     for name in previous:
@@ -51,11 +52,36 @@ def test_one_off_correction_is_not_expected_in_other_months(
     url, _, _ = source_server
     monkeypatch.setattr("sys.argv", ["cnpj-pipeline"])
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
     monthly = {"Cnaes.zip", "Empresas0.zip", "Empresas1.zip"}
     for name in monthly | {"Empresas0-RF0819000032530.zip"}:
         empty_db.mark_processed("2023-08", name)
     main(Config(database_url=empty_db.database_url, base_url=url, temp_dir=str(tmp_path), loading_strategy=strategy))
     assert empty_db.get_processed_files("2024-01") == monthly
+
+
+@pytest.mark.parametrize("strategy", ["replace", "upsert"])
+def test_mirror_shards_with_other_names_stay_expected(
+    empty_db: Database, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, strategy: LoadingStrategy
+) -> None:
+    monkeypatch.setattr("sys.argv", ["cnpj-pipeline"])
+    for name in ("Empresas-0.zip", "Empresas-1.zip"):
+        empty_db.mark_processed("2023-12", name)
+    with (
+        patch("main.Downloader.get_latest_directory", return_value="2024-01"),
+        patch("main.Downloader.get_directory_files", return_value=["Empresas-0.zip"]),
+        patch("main.run_postgres") as run,
+        pytest.raises(SystemExit),
+    ):
+        main(
+            Config(
+                database_url=empty_db.database_url,
+                base_url="https://example.org",
+                temp_dir=str(tmp_path),
+                loading_strategy=strategy,
+            )
+        )
+    run.assert_not_called()
 
 
 def test_first_official_month_needs_all_shards(

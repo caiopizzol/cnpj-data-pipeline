@@ -586,7 +586,7 @@ def validate_monthly_listing(
     if accept_change:
         return
 
-    recurring = {name for name in previous if re.fullmatch(r"[a-z]+\d*\.zip", name, re.IGNORECASE)}
+    recurring = {name for name in previous if not re.search(r"-RF\d+\.zip$", name, re.IGNORECASE)}
     expected = {name for name in recurring | loaded if get_zip_file_type(name)}
     if official:
         expected.update(REFERENCE_FILES)
