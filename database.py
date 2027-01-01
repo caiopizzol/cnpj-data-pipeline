@@ -210,18 +210,27 @@ class Database:
                 (directory,),
             )
             versions: dict[str, str] = {}
+            unversioned: list[str] = []
             for row in cur.fetchall():
                 match row:
                     case (str() as name, str() as version):
                         versions[name] = version
                     case (str() as name, None):
-                        logger.warning("No recorded version for %s. Use --force to refresh legacy files.", name)
+                        unversioned.append(name)
                     case _:
                         raise ValueError("Invalid archive version")
+            if unversioned:
+                logger.warning(
+                    "No recorded version for %s. Use --force once to detect their corrections.",
+                    ", ".join(sorted(unversioned)),
+                )
             return versions
 
     def mark_processed(self, directory: str, filename: str, version: str | None = None):
-        """Mark a file as processed."""
+        """Mark a file as processed. An overlapping run may have marked it first, so the last writer's version wins.
+
+        Replace the marker instead of updating it because loader roles may lack the UPDATE privilege.
+        """
         conn = self.connect()
         with conn.cursor() as cur:
             if version is None:
@@ -232,10 +241,18 @@ class Database:
                     (directory, filename),
                 )
             else:
-                cur.execute(
-                    "INSERT INTO processed_files (directory, filename, source_version) VALUES (%s, %s, %s)",
-                    (directory, filename, version),
+                insert = (
+                    "INSERT INTO processed_files (directory, filename, source_version) VALUES (%s, %s, %s) "
+                    "ON CONFLICT (directory, filename) DO NOTHING"
                 )
+                cur.execute(insert, (directory, filename, version))
+                if cur.rowcount == 0:
+                    cur.execute(
+                        "DELETE FROM processed_files WHERE directory = %s AND filename = %s "
+                        "AND source_version IS DISTINCT FROM %s",
+                        (directory, filename, version),
+                    )
+                    cur.execute(insert, (directory, filename, version))
             conn.commit()
 
     def clear_processed_files(self, directory: str, *, keep: list[str] | None = None):

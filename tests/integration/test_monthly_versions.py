@@ -13,7 +13,9 @@ from main import main
 
 
 @pytest.mark.parametrize("workers", [1, 2])
-@pytest.mark.parametrize("strategy,interrupted", [("replace", True), ("replace", False), ("upsert", False)])
+@pytest.mark.parametrize(
+    "strategy,interrupted", [("replace", True), ("replace", False), ("upsert", True), ("upsert", False)]
+)
 def test_correction_replays_changed_archive(
     empty_db: Database,
     tmp_path: Path,
@@ -103,3 +105,12 @@ def test_non_owner_keeps_legacy_tracking_until_upgrade(empty_db: Database, caplo
     assert "ALTER TABLE processed_files" in caplog.text
     empty_db.mark_processed("2024-01", "Cnaes.zip")
     assert empty_db.get_processed_files("2024-01") == {"Cnaes.zip"}
+
+
+def test_overlapping_run_records_the_last_loaded_version(empty_db: Database) -> None:
+    with empty_db.connect() as conn, conn.cursor() as cur:
+        cur.execute("GRANT SELECT, INSERT, DELETE ON processed_files TO PUBLIC")
+        cur.execute("SET ROLE pg_read_all_data")
+    for version in ("v2", "v2", "v1"):
+        empty_db.mark_processed("2024-01", "Cnaes.zip", version)
+        assert empty_db.monthly_versions("2024-01") == {"Cnaes.zip": version}
