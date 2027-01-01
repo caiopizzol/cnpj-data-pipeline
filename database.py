@@ -205,23 +205,13 @@ class Database:
                     )
                     return None
                 cur.execute("ALTER TABLE processed_files ADD COLUMN IF NOT EXISTS source_version TEXT")
-            cur.execute(
-                "SELECT filename FROM processed_files WHERE directory = %s AND source_version IS NULL ORDER BY 1",
-                (directory,),
+            cur.execute("SELECT filename, source_version FROM processed_files WHERE directory = %s", (directory,))
+            markers: list[tuple[object, ...]] = cur.fetchall()
+        if unversioned := sorted(str(name) for name, version in markers if version is None):
+            logger.warning(
+                "No recorded version for %s. Use --force once to detect their corrections.", ", ".join(unversioned)
             )
-            unversioned = [_text_column(row) for row in cur.fetchall()]
-            cur.execute(
-                "SELECT filename, source_version FROM processed_files "
-                "WHERE directory = %s AND source_version IS NOT NULL",
-                (directory,),
-            )
-            recorded: list[tuple[object, ...]] = cur.fetchall()
-            if unversioned:
-                logger.warning(
-                    "No recorded version for %s. Use --force once to detect their corrections.",
-                    ", ".join(unversioned),
-                )
-            return {str(name): str(version) for name, version in recorded}
+        return {str(name): str(version) for name, version in markers if version is not None}
 
     def mark_processed(self, directory: str, filename: str, version: str | None = None):
         """Mark a file as processed. An overlapping run may have marked it first, so the last writer's version wins.
