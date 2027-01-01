@@ -8,7 +8,7 @@ dependencies = [
     "tqdm>=4.66.0",
     "python-dotenv>=1.0.0",
     "polars>=1.0.0,<2.0.0",
-    "pyarrow>=17.0.0,<24.0.0",
+    "pyarrow>=26.0.1,<27.0.0",
 ]
 
 [project.scripts]
